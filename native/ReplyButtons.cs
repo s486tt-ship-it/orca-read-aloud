@@ -24,6 +24,7 @@ static class Reader {
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, int flags);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     static readonly TreeWalker Raw = TreeWalker.RawViewWalker;
     static readonly Condition Chats = Names("对话", "Conversation");
     static readonly Condition Actions = Names("复制消息", "Copy message", "智能体正在回复", "Agent is responding");
@@ -66,6 +67,7 @@ static class Reader {
         public string Key;
         public UI Body, Copy;
         public Rectangle Bounds;
+        public string Row = "";
         public string Read() {
             // UIA can briefly answer with an empty range right after a message finishes.
             for(int attempt = 0; attempt < 2; ++attempt) {
@@ -109,6 +111,7 @@ static class Reader {
         public IntPtr Window;
         public string Chat = "";
         public bool Busy;
+        public Rect Clip;
         public List<Answer> Answers = new List<Answer>();
         public Answer Latest;
     }
@@ -147,6 +150,7 @@ static class Reader {
         result.Chat = Id(chat);
         result.Busy = pane.FindFirst(TreeScope.Descendants, Stop) != null;
         var clip = chat.Current.BoundingRectangle;
+        result.Clip = clip;
         foreach(UI control in chat.FindAll(TreeScope.Descendants, Actions)) {
             if(!IsCopy(control.Current.Name)) {
                 if(control.Current.ControlType == ControlType.Group) result.Busy = true;
@@ -167,6 +171,13 @@ static class Reader {
                 if(label.Contains("分支") || label.ToLowerInvariant().Contains("branch")) { finished = true; break; }
             }
             var row = new Answer { Body = body, Copy = control, Key = Id(body), Bounds = Position(control, clip) };
+            var parts = new List<string>();
+            for(var sib = control; sib != null; sib = Raw.GetNextSibling(sib)) {
+                var box = sib.Current.BoundingRectangle;
+                parts.Add(sib.Current.Name + "={" + (int)box.X + "," + (int)box.Y + " " + (int)box.Width + "x" + (int)box.Height + "}");
+                if(parts.Count >= 10) break;
+            }
+            row.Row = String.Join(" | ", parts);
             if(!finished) continue;
             result.Answers.Add(row);
             result.Latest = row;
@@ -186,6 +197,12 @@ static class Reader {
         protected override CreateParams CreateParams {
             get { var cp = base.CreateParams; cp.ExStyle |= 0x08000080; return cp; }
         }
+        protected override void WndProc(ref Message m) {
+            // A click must not make the speaker the foreground window: that would
+            // hide Orca's focus and make the draw loop tear the button down.
+            if(m.Msg == 0x0021) { m.Result = (IntPtr)3; return; } // WM_MOUSEACTIVATE -> MA_NOACTIVATE
+            base.WndProc(ref m);
+        }
         public Speaker(string id) {
             Key = id;
             FormBorderStyle = FormBorderStyle.None;
@@ -198,21 +215,30 @@ static class Reader {
             DoubleBuffered = true;
             AccessibleRole = AccessibleRole.PushButton;
             SetPlaying(false);
-            MouseEnter += delegate { BackColor = Color.FromArgb(199,225,254); };
-            MouseLeave += delegate { BackColor = Color.FromArgb(228,240,254); };
-            MouseDown += delegate { BackColor = Color.FromArgb(170,206,246); };
-            MouseUp += delegate { BackColor = Color.FromArgb(199,225,254); };
+            MouseEnter += delegate { BackColor = Color.FromArgb(199,225,254); Log("hover " + Key); };
+            MouseLeave += delegate { BackColor = Color.FromArgb(228,240,254); Log("leave " + Key); };
+            MouseDown += delegate { BackColor = Color.FromArgb(170,206,246); Log("down " + Key + " button=" + MouseButtons); };
+            MouseUp += delegate { BackColor = Color.FromArgb(199,225,254); Log("up " + Key); };
             // Click, not MouseDown: a click that started on the chat row should not speak.
             Click += delegate {
-                if(DateTime.UtcNow < ignoreUntil) return;
-                ignoreUntil = DateTime.UtcNow.AddMilliseconds(350);
-                // Optimistic feedback; the worker corrects it with PLAY/STOP.
-                bool start = !Playing;
-                SetPlaying(start);
-                HoldUntil = DateTime.UtcNow.AddSeconds(3);
-                Log("click " + Key + " start=" + start + " foreground=" + (GetForegroundWindow() == host));
-                var onClicked = OnClicked;
-                if(onClicked != null) onClicked(Key);
+                Log("click " + Key + " playing=" + Playing + " foreground=" + (GetForegroundWindow() == host));
+                try {
+                    if(DateTime.UtcNow < ignoreUntil) { Log("click ignored: debounce"); return; }
+                    ignoreUntil = DateTime.UtcNow.AddMilliseconds(350);
+                    // Optimistic feedback; the worker corrects it with PLAY/STOP.
+                    bool start = !Playing;
+                    SetPlaying(start);
+                    HoldUntil = DateTime.UtcNow.AddSeconds(3);
+                    var onClicked = OnClicked;
+                    if(onClicked != null) onClicked(Key);
+                    // If this click did focus the overlay, hand focus back to Orca.
+                    if(Ours(GetForegroundWindow())) {
+                        Log("restore focus to host");
+                        SetForegroundWindow(host);
+                    }
+                } catch(Exception error) {
+                    Log("click handler error: " + error.GetType().Name + " " + error.Message);
+                }
             };
         }
         public void SetPlaying(bool play) {
@@ -293,7 +319,8 @@ static class Reader {
                 }
                 string key = Interlocked.Exchange(ref click, null);
                 if(key != null) {
-                    if(GetForegroundWindow() == host) {
+                    var foreground = GetForegroundWindow();
+                    if(foreground == host || Ours(foreground)) {
                         var target = s.Answers.Find(a => a.Key == key);
                         if(target != null) {
                             if(key == playing) { Log("stop " + key); Send("STOP " + key); }
@@ -313,36 +340,52 @@ static class Reader {
                 Log("scan error: " + error.GetType().Name + " " + error.Message);
                 if(++missed == 5) Send("ERROR");
             }
-            Thread.Sleep(current != null && current.Answers.Any(a => !a.Bounds.IsEmpty) && GetForegroundWindow() == host ? 175 : 400);
+            var fg = GetForegroundWindow();
+            Thread.Sleep(current != null && current.Answers.Any(a => !a.Bounds.IsEmpty) && (fg == host || Ours(fg)) ? 175 : 400);
         }
     }
     static string request;
     static readonly Dictionary<string, Speaker> buttons = new Dictionary<string, Speaker>();
+    static IntPtr lastForeground;
+    static string lastSkip = "";
     static void Draw() {
         var s = current;
         var wanted = new HashSet<string>();
-        if (running && s != null && GetForegroundWindow() == host && !IsIconic(host)) {
+        var foreground = GetForegroundWindow();
+        if(foreground != lastForeground) {
+            lastForeground = foreground;
+            Log("foreground=" + foreground + " host=" + host + " rows=" + (s == null ? -1 : s.Answers.Count));
+        }
+        // Our own speaker may hold the foreground for a moment while it is clicked.
+        if (running && s != null && (foreground == host || Ours(foreground)) && !IsIconic(host)) {
             foreach(var row in s.Answers) {
-                if(row.Bounds.IsEmpty) continue;
+                if(row.Bounds.IsEmpty) { Skip(row.Key + " empty bounds"); continue; }
                 var point = new Point(row.Bounds.Left + row.Bounds.Width/2, row.Bounds.Top + row.Bounds.Height/2);
                 // Our own windows (a tooltip, an earlier button) may cover the point.
                 var top = GetAncestor(WindowFromPoint(point), 2);
                 Speaker b;
                 if(!buttons.TryGetValue(row.Key, out b)) {
-                    if(top != host && !Ours(top)) continue;
+                    if(top != host && !Ours(top)) { Skip(row.Key + " covered by " + top); continue; }
                     b = new Speaker(row.Key);
                     buttons.Add(row.Key, b);
+                    Log("create " + row.Key + " bounds=" + row.Bounds);
                 }
-                if(top != host && top != b.Handle && !Ours(top)) continue;
+                if(top != host && top != b.Handle && !Ours(top)) { Skip(row.Key + " covered by " + top + " over " + b.Handle); continue; }
                 wanted.Add(row.Key);
-                if(b.Bounds != row.Bounds) b.Bounds = row.Bounds;
+                if(b.Bounds != row.Bounds) { Log("move " + row.Key + " " + b.Bounds + " -> " + row.Bounds); b.Bounds = row.Bounds; }
                 if(b.Playing != (row.Key == playing) && DateTime.UtcNow > b.HoldUntil) b.SetPlaying(row.Key == playing);
-                if(!b.Visible) b.Show(new WindowOwner(host));
+                if(!b.Visible) { b.Show(new WindowOwner(host)); Log("show " + row.Key + " bounds=" + row.Bounds + " handle=" + b.Handle); }
             }
         }
         foreach(var key in buttons.Keys.Where(k => !wanted.Contains(k)).ToList()) {
+            Log("dispose " + key);
             buttons[key].Dispose(); buttons.Remove(key);
         }
+    }
+    static void Skip(string reason) {
+        if(reason == lastSkip) return;
+        lastSkip = reason;
+        Log("skip " + reason);
     }
     class WindowOwner : IWin32Window {
         public IntPtr Handle {get; private set;}
@@ -365,9 +408,11 @@ static class Reader {
         if(args.Length > 0 && args[0] == "--check") {
             var s = Scan(host);
             Console.WriteLine("Chat={0} Busy={1} Finished={2} Visible={3} Foreground={4}", s.Chat, s.Busy, s.Answers.Count, s.Answers.Count(a => !a.Bounds.IsEmpty), GetForegroundWindow() == host);
+            Console.WriteLine("Clip={0}", s.Clip);
             foreach(var row in s.Answers) {
                 var text = row.Read();
                 Console.WriteLine("Chars={0} ControlsIncluded={1} Bounds={2}", text.Length, text.Contains("\n从此回复创建分支\n"), row.Bounds);
+                Console.WriteLine("Row: " + row.Row);
             }
             using(var speaker = new Speaker("test")) {
                 speaker.Bounds = new Rectangle(0,0,26,26);
