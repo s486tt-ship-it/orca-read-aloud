@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -15,16 +16,19 @@ using Rect = System.Windows.Rect;
 
 // This helper never clicks Orca controls. The only text it returns is the UIA
 // text range of a finished assistant answer, up to its own Copy button.
+// Set READALOUD_LOG to a file path to record what the helper sees and does.
 static class Reader {
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr mode);
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, int flags);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     static readonly TreeWalker Raw = TreeWalker.RawViewWalker;
     static readonly Condition Chats = Names("对话", "Conversation");
     static readonly Condition Actions = Names("复制消息", "Copy message", "智能体正在回复", "Agent is responding");
     static readonly Condition Stop = Names("停止智能体", "Stop agent");
+    static readonly uint SelfPid = (uint)Process.GetCurrentProcess().Id;
     static Condition Names(params string[] names) {
         return new OrCondition(names.Select(n => (Condition)new PropertyCondition(UI.NameProperty, n)).ToArray());
     }
@@ -34,18 +38,72 @@ static class Reader {
         for(int i = 0; i < 96 && e != null; ++i, e = Raw.GetParent(e)) if(matches(e)) return e;
         return null;
     }
+    // Our own overlay windows are allowed to cover the chat while scanning.
+    static bool Ours(IntPtr h) {
+        uint pid;
+        GetWindowThreadProcessId(h, out pid);
+        return pid == SelfPid;
+    }
+
+    static string logPath = Environment.GetEnvironmentVariable("READALOUD_LOG");
+    static readonly object logLock = new object();
+    static void Log(string message) {
+        if(String.IsNullOrEmpty(logPath)) return;
+        try {
+            lock(logLock) {
+                var file = new FileInfo(logPath);
+                if(file.Exists && file.Length > 1024 * 1024) file.Delete();
+                var dir = Path.GetDirectoryName(logPath);
+                if(!String.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                File.AppendAllText(logPath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff ") + message + "\r\n", new UTF8Encoding(false));
+            }
+        } catch(Exception) {
+            // A failed log write must never break reading.
+        }
+    }
+
     class Answer {
         public string Key;
         public UI Body, Copy;
         public Rectangle Bounds;
         public string Read() {
-            var doc = Ancestor(Body, e => e.Current.ControlType == ControlType.Document);
-            if (doc == null || !IsCopy(Copy.Current.Name) || Id(Raw.GetParent(Copy)) != Id(Body)) return "";
-            var pattern = (TextPattern)doc.GetCurrentPattern(TextPattern.Pattern);
-            var range = pattern.RangeFromChild(Body);
-            range.MoveEndpointByRange(TextPatternRangeEndpoint.End, pattern.RangeFromChild(Copy), TextPatternRangeEndpoint.Start);
-            return range.GetText(-1).Trim();
+            // UIA can briefly answer with an empty range right after a message finishes.
+            for(int attempt = 0; attempt < 2; ++attempt) {
+                string text = ReadOnce();
+                if(text.Length > 0) return text;
+                if(attempt == 0) Thread.Sleep(120);
+            }
+            return "";
         }
+        string ReadOnce() {
+            try {
+                var doc = Ancestor(Body, e => e.Current.ControlType == ControlType.Document);
+                if(doc == null || !IsCopy(Copy.Current.Name) || Id(Raw.GetParent(Copy)) != Id(Body)) return "";
+                var pattern = (TextPattern)doc.GetCurrentPattern(TextPattern.Pattern);
+                var range = pattern.RangeFromChild(Body);
+                try {
+                    range.MoveEndpointByRange(TextPatternRangeEndpoint.End, pattern.RangeFromChild(Copy), TextPatternRangeEndpoint.Start);
+                } catch(InvalidOperationException) {
+                    // Fall back to the whole body below; the toolbar labels are trimmed.
+                }
+                string text = range.GetText(-1);
+                if(String.IsNullOrWhiteSpace(text)) text = TrimToolbar(pattern.RangeFromChild(Body).GetText(-1));
+                return text.Trim();
+            } catch(Exception) {
+                return "";
+            }
+        }
+    }
+    static readonly string[] Toolbar = {
+        "复制消息", "Copy message", "回复", "Reply", "从此回复创建分支", "Branch from this reply",
+        "朗读此回复", "停止朗读", "Read this reply", "Stop reading"
+    };
+    static string TrimToolbar(string text) {
+        var lines = text.Replace("\r", "").Split('\n').ToList();
+        while(lines.Count > 0 && (String.IsNullOrWhiteSpace(lines[lines.Count - 1]) || Toolbar.Contains(lines[lines.Count - 1].Trim()))) {
+            lines.RemoveAt(lines.Count - 1);
+        }
+        return String.Join("\n", lines);
     }
     class Snapshot {
         public IntPtr Window;
@@ -119,7 +177,11 @@ static class Reader {
     sealed class Speaker : Form {
         public string Key;
         public bool Playing;
+        public DateTime HoldUntil = DateTime.MinValue;
+        DateTime ignoreUntil = DateTime.MinValue;
         readonly ToolTip tip = new ToolTip();
+        public delegate void Clicked(string key);
+        public static Clicked OnClicked;
         protected override bool ShowWithoutActivation { get { return true; } }
         protected override CreateParams CreateParams {
             get { var cp = base.CreateParams; cp.ExStyle |= 0x08000080; return cp; }
@@ -138,7 +200,20 @@ static class Reader {
             SetPlaying(false);
             MouseEnter += delegate { BackColor = Color.FromArgb(199,225,254); };
             MouseLeave += delegate { BackColor = Color.FromArgb(228,240,254); };
-            Click += delegate { if(GetForegroundWindow() == host) Interlocked.Exchange(ref click, Key); };
+            MouseDown += delegate { BackColor = Color.FromArgb(170,206,246); };
+            MouseUp += delegate { BackColor = Color.FromArgb(199,225,254); };
+            // Click, not MouseDown: a click that started on the chat row should not speak.
+            Click += delegate {
+                if(DateTime.UtcNow < ignoreUntil) return;
+                ignoreUntil = DateTime.UtcNow.AddMilliseconds(350);
+                // Optimistic feedback; the worker corrects it with PLAY/STOP.
+                bool start = !Playing;
+                SetPlaying(start);
+                HoldUntil = DateTime.UtcNow.AddSeconds(3);
+                Log("click " + Key + " start=" + start + " foreground=" + (GetForegroundWindow() == host));
+                var onClicked = OnClicked;
+                if(onClicked != null) onClicked(Key);
+            };
         }
         public void SetPlaying(bool play) {
             Playing = play;
@@ -185,37 +260,57 @@ static class Reader {
         running = false;
     }
     static void Speak(Answer row, string mode) {
-        string text = row.Read();
-        if(text.Length > 0) Send(mode + " " + row.Key + " " + Convert.ToBase64String(Encoding.UTF8.GetBytes(text)));
+        string text;
+        try { text = row.Read(); } catch(Exception) { text = ""; }
+        if(text.Length > 0) {
+            Log(mode + " " + row.Key + " chars=" + text.Length);
+            Send(mode + " " + row.Key + " " + Convert.ToBase64String(Encoding.UTF8.GetBytes(text)));
+        } else {
+            Log(mode + " " + row.Key + " empty");
+            Send("EMPTY " + row.Key);
+        }
+    }
+    static void Clicked(string key) {
+        // Hand the click to the watch loop, which owns the snapshot.
+        Interlocked.Exchange(ref click, key);
     }
     static void Watch() {
         string requested = null;
         int missed = 0;
+        string lastState = null;
         while(running) {
             try {
                 var s = Scan(host);
                 current = s;
                 missed = 0;
+                string state = (s.Chat.Length == 0 ? "-" : s.Chat) + " " + (s.Busy ? "busy" : "idle") + " " +
+                    (s.Latest == null ? "-" : s.Latest.Key) + " n=" + s.Answers.Count;
+                if(state != lastState) { lastState = state; Log("scan " + state); }
                 if (latestRequest) {
                     latestRequest = false;
                     string answer = s.Latest == null ? "" : s.Latest.Read();
                     Send(answer.Length > 0 ? "LATEST " + s.Latest.Key + " " + Convert.ToBase64String(Encoding.UTF8.GetBytes(answer)) : "LATEST -");
                 }
                 string key = Interlocked.Exchange(ref click, null);
-                if(key != null && GetForegroundWindow() == host) {
-                    var target = s.Answers.Find(a => a.Key == key && !a.Bounds.IsEmpty && a.Bounds.Contains(Cursor.Position));
-                    if(target != null) {
-                        if(key == playing) Send("STOP " + key);
-                        else Speak(target, "MANUAL");
+                if(key != null) {
+                    if(GetForegroundWindow() == host) {
+                        var target = s.Answers.Find(a => a.Key == key);
+                        if(target != null) {
+                            if(key == playing) { Log("stop " + key); Send("STOP " + key); }
+                            else Speak(target, "MANUAL");
+                        } else {
+                            Log("click " + key + " not in snapshot (" + s.Answers.Count + " rows)");
+                            Send("MISS " + key);
+                        }
+                    } else {
+                        Log("click " + key + " ignored: Orca is not the foreground window");
                     }
                 }
-                string latest = s.Latest == null ? "-" : s.Latest.Key;
-                string state = (s.Chat.Length == 0 ? "-" : s.Chat) + " " + (s.Busy ? "busy" : "idle") + " " + latest;
-                Send("SCAN " + state);
                 requested = Interlocked.Exchange(ref request, null);
-                if(automatic && requested != null && requested == latest && s.Latest != null && !s.Busy) Speak(s.Latest, "AUTO");
-            } catch (Exception) {
+                if(automatic && requested != null && requested == (s.Latest == null ? "-" : s.Latest.Key) && s.Latest != null && !s.Busy) Speak(s.Latest, "AUTO");
+            } catch (Exception error) {
                 current = null;
+                Log("scan error: " + error.GetType().Name + " " + error.Message);
                 if(++missed == 5) Send("ERROR");
             }
             Thread.Sleep(current != null && current.Answers.Any(a => !a.Bounds.IsEmpty) && GetForegroundWindow() == host ? 175 : 400);
@@ -230,17 +325,18 @@ static class Reader {
             foreach(var row in s.Answers) {
                 if(row.Bounds.IsEmpty) continue;
                 var point = new Point(row.Bounds.Left + row.Bounds.Width/2, row.Bounds.Top + row.Bounds.Height/2);
+                // Our own windows (a tooltip, an earlier button) may cover the point.
                 var top = GetAncestor(WindowFromPoint(point), 2);
                 Speaker b;
                 if(!buttons.TryGetValue(row.Key, out b)) {
-                    if(top != host) continue;
+                    if(top != host && !Ours(top)) continue;
                     b = new Speaker(row.Key);
                     buttons.Add(row.Key, b);
                 }
-                if(top != host && top != b.Handle) continue;
+                if(top != host && top != b.Handle && !Ours(top)) continue;
                 wanted.Add(row.Key);
                 if(b.Bounds != row.Bounds) b.Bounds = row.Bounds;
-                if(b.Playing != (row.Key == playing)) b.SetPlaying(row.Key == playing);
+                if(b.Playing != (row.Key == playing) && DateTime.UtcNow > b.HoldUntil) b.SetPlaying(row.Key == playing);
                 if(!b.Visible) b.Show(new WindowOwner(host));
             }
         }
@@ -255,9 +351,11 @@ static class Reader {
     [STAThread] static int Main(string[] args) {
         SetProcessDpiAwarenessContext(new IntPtr(-4));
         Console.OutputEncoding = new UTF8Encoding(false);
+        Speaker.OnClicked = Clicked;
         var app = Process.GetProcessesByName("Orca").FirstOrDefault(p => p.MainWindowHandle != IntPtr.Zero);
         if(app == null) return 2;
         host = app.MainWindowHandle;
+        Log("start pid=" + SelfPid + " host=" + host);
         if(args.Length > 0 && args[0] == "--latest") {
             var snapshot = Scan(host);
             var answer = snapshot.Latest == null ? "" : snapshot.Latest.Read();

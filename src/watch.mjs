@@ -1,4 +1,7 @@
 import { spawn } from 'node:child_process'
+import { mkdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 
@@ -30,16 +33,26 @@ export function newTurn() {
   }
 }
 
-export function watch(onReply, onChange, onStop, enabled) {
+export function watch(onReply, onChange, onStop, enabled, onFail = () => {}) {
   const binary = fileURLToPath(new URL('../native/ReplyButtons.exe', import.meta.url))
   let child, retry, closed = false, lastChat, failures = 0
   let pendingLatest
   function send(line) {
     if (child?.stdin.writable) child.stdin.write(line + '\n')
   }
+  function env() {
+    // The helper writes a small, self-trimming log that makes "click did nothing" diagnosable.
+    try {
+      const dir = join(tmpdir(), 'orca-read-aloud')
+      mkdirSync(dir, { recursive: true })
+      return { ...process.env, READALOUD_LOG: process.env.READALOUD_LOG || join(dir, 'helper.log') }
+    } catch {
+      return process.env
+    }
+  }
   function launch() {
     const turn = newTurn()
-    child = spawn(binary, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] })
+    child = spawn(binary, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], env: env() })
     child.on('error', () => onChange('朗读助手启动失败'))
     child.stdin.on('error', () => {})
     const lines = createInterface({ input: child.stdout })
@@ -60,6 +73,8 @@ export function watch(onReply, onChange, onStop, enabled) {
         pendingLatest = undefined
         resolve?.(id && id !== '-' ? Buffer.from(status || '', 'base64').toString('utf8') : null)
       } else if (event === 'ERROR') onChange('聊天窗口暂时不可用')
+      else if (event === 'EMPTY') onFail('这条回复没有可朗读的文字')
+      else if (event === 'MISS') onFail('没能定位这条回复，请在回复可见时重试')
       else if (event === 'MANUAL' || (enabled && event === 'AUTO')) {
         onReply(id, Buffer.from(status, 'base64').toString('utf8'), event === 'AUTO')
       }

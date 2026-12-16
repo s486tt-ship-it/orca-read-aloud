@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "read-aloud",
   "name": "中文朗读",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "自动朗读聊天回复，支持 Edge 晓晓等自然音色，离线时使用 Windows 本地语音。",
   "engines": { "orca": ">=1.4.248" },
   "execution": "trusted-worker",

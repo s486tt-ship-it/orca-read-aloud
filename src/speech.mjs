@@ -1,10 +1,28 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
 const ROOT = join(tmpdir(), 'orca-read-aloud')
 const MAX_CHARS = 6000
+
+// A killed player can leave its audio behind; keep the temp folder from growing forever.
+function cleanup() {
+  try {
+    const now = Date.now()
+    for (const name of readdirSync(ROOT)) {
+      const path = join(ROOT, name)
+      try {
+        if (now - statSync(path).mtimeMs > 24 * 60 * 60 * 1000) rmSync(path, { recursive: true, force: true })
+      } catch {
+        // Another reader still holds the file.
+      }
+    }
+  } catch {
+    // No folder yet.
+  }
+}
+cleanup()
 
 export function clean(text) {
   return String(text || '')
@@ -186,6 +204,7 @@ export function speakLocal(text, rate, done) {
 export function speakReply(text, config, status, done) {
   let cancelled = false
   const cancels = new Set()
+  const files = new Set()
   const controller = new AbortController()
   const finish = code => {
     if (cancelled) return
@@ -202,7 +221,8 @@ export function speakReply(text, config, status, done) {
   }
   const local = () => {
     status('已改用 Windows 本地语音')
-    const cancel = speakLocal(clean(text), config.rate, finish)
+    // 11 = no Chinese system voice; 12 tells the panel so, instead of "no reply found".
+    const cancel = speakLocal(clean(text), config.rate, code => finish(code === 11 ? 12 : code))
     cancels.add(cancel)
   }
   ;(async () => {
@@ -221,6 +241,7 @@ export function speakReply(text, config, status, done) {
       let next = synthesizeEdge(parts[0], config.voice, config.rate, controller.signal)
       for (let index = 0; index < parts.length; index++) {
         const file = await next
+        files.add(file)
         if (cancelled) {
           remove(file)
           return
@@ -232,13 +253,15 @@ export function speakReply(text, config, status, done) {
         next = index + 1 < parts.length ? synthesizeEdge(parts[index + 1], config.voice, config.rate, controller.signal) : Promise.resolve(null)
         const code = await played
         remove(file)
+        files.delete(file)
         if (cancelled) return
         if (code !== 0) throw new Error(`player ${code}`)
       }
       finish(0)
     } catch (error) {
       if (cancelled) return
-      remove(join(ROOT), { recursive: true })
+      for (const file of files) remove(file)
+      files.clear()
       if (String(error?.message).includes('python')) status('未安装在线语音，已改用本地语音')
       else status('Edge 语音暂不可用，已改用本地语音')
       local()

@@ -6,9 +6,15 @@ import { watch } from './watch.mjs'
 
 type Speak = (text: string, config: Config, status: (message: string) => void, done: (code: number) => void) => () => void
 type Monitor = { close(): void; latest(): Promise<string | null>; playing(id?: string): void; setAuto(enabled: boolean): void }
-type Connect = (reply: (id: string, text: string, auto: boolean) => void, change: (message: string) => void, stop: (id?: string) => void, enabled: boolean) => Monitor
+type Connect = (
+  reply: (id: string, text: string, auto: boolean) => void,
+  change: (message: string) => void,
+  stop: (id?: string) => void,
+  enabled: boolean,
+  fail: (message: string) => void
+) => Monitor
 const results: Record<number, string> = {
-  0: '朗读完成', 2: '播放已中断', 10: '没有可朗读的文字', 11: '没有找到已完成的回复'
+  0: '朗读完成', 2: '播放已中断', 10: '没有可朗读的文字', 11: '没有找到已完成的回复', 12: '没有可用的 Windows 中文语音'
 }
 let cleanup: (() => void) | undefined
 
@@ -44,7 +50,7 @@ export function register(orca: OrcaWorkerApi, speak: Speak, connect?: Connect, s
   }
   function begin(text: string, id?: string, auto = false) {
     if (active) return state
-    if (!text.trim()) return report(results[11])
+    if (!text.trim()) return report(results[10])
     const job: { cancel: () => void; id?: string; auto: boolean } = { cancel: () => {}, id, auto }
     active = job
     monitor?.playing(id)
@@ -100,8 +106,15 @@ export function register(orca: OrcaWorkerApi, speak: Speak, connect?: Connect, s
     monitor = connect(reply, connection => {
       if (connection !== state.connection) update({ connection })
     }, id => {
-      if (active?.id && (!id || id === active.id)) stop()
-    }, config.autoRead)
+      // A stop for another reply must not interrupt the current one; an untagged
+      // speech (panel or Ctrl+Alt+R) has no id and accepts any stop from the overlay.
+      if (!active) return
+      if (id && active.id && id !== active.id) return
+      stop()
+    }, config.autoRead, message => {
+      if (!active) report(message)
+      void orca.log(`朗读提示：${message}`)
+    })
   }
   return () => {
     monitor?.close()

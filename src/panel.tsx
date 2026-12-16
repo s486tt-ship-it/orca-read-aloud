@@ -18,6 +18,14 @@ async function run(source: 'latest' | 'stop'): Promise<void> {
     set(state, { ...read(state), message: '朗读服务暂时不可用' })
   }
 }
+const PREVIEW = '你好，我是朗读插件。这段语音用来试听当前的音色和语速。'
+async function preview(): Promise<void> {
+  try {
+    set(state, await plugin.request('speech.start', { source: 'text', text: PREVIEW }))
+  } catch {
+    set(state, { ...read(state), message: '朗读服务暂时不可用' })
+  }
+}
 
 export function setup(ctx: PanelContext): void {
   ctx.subscriptions.push(plugin.on('speech.changed', value => set(state, value)))
@@ -46,6 +54,7 @@ export default function Panel() {
         onChange={value => void configure({ rate: Number(value) })} />
       <Row gap="xs" wrap>
         <Button icon="play" disabled={playing} onPress={() => void run('latest')}>朗读上一条回复</Button>
+        <Button variant="outline" disabled={playing} onPress={() => void preview()}>试听音色</Button>
         <Button icon="stop" variant="outline" disabled={!playing} onPress={() => void run('stop')}>停止</Button>
       </Row>
       <Text muted size="xs">快捷键 Ctrl+Alt+R。在线语音更自然，朗读时会把文字发送到微软语音服务；网络不可用时自动改用 Windows 本地语音，不上传文字。</Text>
