@@ -71,3 +71,23 @@ test('provider, voice and rate changes are saved and used by the next reply', as
   assert.equal((await worker.request('speech.get')).config.rate, 20)
   await worker.deactivate()
 })
+
+test('reads clipboard text for the panel, and reports a failed read', async () => {
+  let text = '剪贴板里的中文'
+  let fail = false
+  const spoken: string[] = []
+  const worker = await mountWorker({ default(orca) {
+    register(orca, (value, _cfg, _status, done) => { spoken.push(value); done(0); return () => {} }, undefined, config,
+      async () => { if (fail) throw new Error('clipboard'); return text })
+  } })
+  assert.deepEqual(await worker.request('speech.clipboard'), { text: '剪贴板里的中文' })
+  text = '第二次'
+  assert.deepEqual(await worker.request('speech.clipboard'), { text: '第二次' })
+  await worker.request('speech.start', { source: 'text', text })
+  assert.deepEqual(spoken, ['第二次'])
+  fail = true
+  let error = ''
+  try { await worker.request('speech.clipboard') } catch (e) { error = String(e) }
+  assert.ok(error.includes('clipboard'))
+  await worker.deactivate()
+})

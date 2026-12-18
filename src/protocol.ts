@@ -15,6 +15,7 @@ declare module 'orca' {
     'speech.configure': { input: Partial<Config>; output: State }
     'speech.start': { input: Source; output: State }
     'speech.stop': { output: State }
+    'speech.clipboard': { output: { text: string } }
   }
   interface PluginPanelEvents {
     'speech.changed': State

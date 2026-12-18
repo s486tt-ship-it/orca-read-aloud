@@ -1,4 +1,5 @@
 import type { OrcaWorkerApi } from 'orca/worker'
+import { readClipboard } from './clipboard.mjs'
 import { initial, type Source, type State } from './protocol'
 import { RATES, readConfig, type Config } from './settings'
 import { speakReply } from './speech.mjs'
@@ -18,7 +19,13 @@ const results: Record<number, string> = {
 }
 let cleanup: (() => void) | undefined
 
-export function register(orca: OrcaWorkerApi, speak: Speak, connect?: Connect, start: Config = initial.config) {
+export function register(
+  orca: OrcaWorkerApi,
+  speak: Speak,
+  connect?: Connect,
+  start: Config = initial.config,
+  clipboard: () => Promise<string> = readClipboard
+) {
   let config = start
   let state: State = { ...initial, config }
   let active: { cancel: () => void; id?: string; auto: boolean } | undefined
@@ -88,6 +95,7 @@ export function register(orca: OrcaWorkerApi, speak: Speak, connect?: Connect, s
   })
   orca.panels.handle('speech.get', () => state)
   orca.panels.handle('speech.stop', stop)
+  orca.panels.handle('speech.clipboard', async () => ({ text: await clipboard() }))
   orca.panels.handle('speech.start', (input: Source) => input?.source === 'text' ? begin(String(input.text || '')) : readLatest())
   orca.panels.handle('speech.configure', async (patch: Partial<Config>) => {
     const next: Config = {
