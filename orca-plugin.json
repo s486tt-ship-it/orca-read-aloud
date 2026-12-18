@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "read-aloud",
   "name": "中文朗读",
-  "version": "3.4.0",
+  "version": "3.5.0",
   "description": "自动朗读聊天回复，支持 Edge 晓晓等自然音色，离线时使用 Windows 本地语音。",
   "engines": { "orca": ">=1.4.248" },
   "execution": "trusted-worker",
@@ -63,6 +63,15 @@
         "enum": [-20, -10, 0, 10, 20, 30],
         "enumLabels": ["慢 20%", "慢 10%", "正常", "快 10%", "快 20%", "快 30%"],
         "default": 0
+      },
+      {
+        "key": "volume",
+        "title": "音量",
+        "description": "朗读音量百分比，最高可放大到 200%。",
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 200,
+        "default": 100
       }
     ]
   },

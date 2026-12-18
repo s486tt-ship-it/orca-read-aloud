@@ -1,7 +1,7 @@
 import type { OrcaWorkerApi } from 'orca/worker'
 import { readClipboard } from './clipboard.mjs'
 import { initial, type Source, type State } from './protocol'
-import { RATES, readConfig, type Config } from './settings'
+import { clampVolume, RATES, readConfig, type Config } from './settings'
 import { speakReply } from './speech.mjs'
 import { watch } from './watch.mjs'
 
@@ -97,17 +97,24 @@ export function register(
   orca.panels.handle('speech.stop', stop)
   orca.panels.handle('speech.clipboard', async () => ({ text: await clipboard() }))
   orca.panels.handle('speech.start', (input: Source) => input?.source === 'text' ? begin(String(input.text || '')) : readLatest())
-  orca.panels.handle('speech.configure', async (patch: Partial<Config>) => {
-    const next: Config = {
-      autoRead: typeof patch.autoRead === 'boolean' ? patch.autoRead : config.autoRead,
-      provider: patch.provider === 'local' || patch.provider === 'edge' ? patch.provider : config.provider,
-      voice: typeof patch.voice === 'string' && patch.voice ? patch.voice : config.voice,
-      rate: typeof patch.rate === 'number' && RATES.includes(patch.rate) ? patch.rate : config.rate
-    }
-    for (const key of ['autoRead', 'provider', 'voice', 'rate'] as const) {
-      if (next[key] !== config[key]) await orca.settings.set(key, next[key])
-    }
-    return apply(next)
+  // A dragged slider sends several patches quickly; queue them so the last one always wins.
+  let configuring = Promise.resolve()
+  orca.panels.handle('speech.configure', (patch: Partial<Config>) => {
+    const result = configuring.then(async () => {
+      const next: Config = {
+        autoRead: typeof patch.autoRead === 'boolean' ? patch.autoRead : config.autoRead,
+        provider: patch.provider === 'local' || patch.provider === 'edge' ? patch.provider : config.provider,
+        voice: typeof patch.voice === 'string' && patch.voice ? patch.voice : config.voice,
+        rate: typeof patch.rate === 'number' && RATES.includes(patch.rate) ? patch.rate : config.rate,
+        volume: clampVolume(patch.volume) ?? config.volume
+      }
+      for (const key of ['autoRead', 'provider', 'voice', 'rate', 'volume'] as const) {
+        if (next[key] !== config[key]) await orca.settings.set(key, next[key])
+      }
+      return apply(next)
+    })
+    configuring = result.then(() => {}, () => {})
+    return result
   })
   orca.settings.onDidChange(() => { void readConfig(orca.settings).then(apply) })
   if (connect) {

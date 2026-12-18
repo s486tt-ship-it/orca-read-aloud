@@ -1,4 +1,4 @@
-# 中文朗读 3.4
+# 中文朗读 3.5
 
 Windows 桌面版 Orca 的本地朗读插件：自动朗读聊天回复，默认使用 Edge 在线语音（晓晓等自然音色），在线不可用时改用 Windows 本地语音。
 
@@ -13,11 +13,13 @@ Windows 桌面版 Orca 的本地朗读插件：自动朗读聊天回复，默认
 - 回复底部时间旁会出现蓝色小喇叭，点击可重听该条回复，再点一次停止。小喇叭仅在 Orca 位于前台且该行完整可见时显示。
   点击后按钮会立刻变成停止方块；若没变成停止方块，说明点击没有落到插件上（Orca 不在前台、按钮刚被滚动移除，或读不到这条回复的文字），面板状态会给出提示。
 - 音色可选晓晓、晓伊、云希、云健、云扬、晓北、晓妮；语速六档。
+- 面板「音量（%）」滑块可调 0%–200%（默认 100%）：100% 为原始音量，低于 100% 降低音量，最高可放大到 200%。在线与本地语音都支持；放大超过 100% 时响度增强，过高可能削波失真。
 - 选择「Windows 本地语音」后完全离线，不上传文字。
 
 ## 工作方式
 
 - 在线语音通过本机 Python 的 `edge_tts` 调用微软 Edge 朗读服务，回复会被分段合成，边合成边播放，首句更快出声。
+- 音量在 0%–100% 时由播放器或 Windows 本地语音直接调低；超过 100% 时，`native/AudioGain.exe` 用 Windows Media Foundation 把音频解码为 16 位 PCM，按增益缩放采样（峰值裁剪）后写入临时 WAV 再播放，因此在线和本地语音都能真正放大到 200%。
 - 在线合成或播放失败时，自动改用 Windows 本地中文语音，并在面板状态中提示。
 - 自动朗读通过 Windows UI Automation 观察当前聊天：只在一次回复由「生成中」变为完成后触发一次，不会在打开历史记录时朗读。检测到用户手动播放时，本次自动朗读跳过。
 - Ctrl + 鼠标左键选中朗读由本地辅助进程监测鼠标与 Ctrl 键，松开后在聊天区域内通过 UI Automation 读取当前文本选区；选区不在聊天区域（如面板、侧栏、输入框）时不会触发。该检测只在本机进行，不读取剪贴板。
@@ -28,12 +30,13 @@ Windows 桌面版 Orca 的本地朗读插件：自动朗读聊天回复，默认
 
 - 在线语音依赖 Python 3 和 `edge_tts` 包（本机已安装）。缺失或网络不可用时自动回退本地语音。
 - 本地语音使用 Windows 自带中文语音（如 Microsoft Huihui）。
+- 音量超过 100% 时的放大由随插件编译的 `native/AudioGain.exe` 完成（Windows Media Foundation 解码 + PCM 增益），只在本机处理临时音频文件。
 - 「一键粘贴」通过 Windows PowerShell 的 `Get-Clipboard` 读取剪贴板，仅在本机读取，不上传。
 - 插件以当前 Windows 账户运行 Node.js 与辅助组件，可执行本机程序。可通过插件设置禁用或卸载。
 
 ## 检查与排查
 
-在插件目录运行 `orca plugin test .`、`orca plugin check .`。`native/build.ps1` 用于重新编译 `native/ReplyButtons.cs` 为 `native/ReplyButtons.exe`（在允许本地脚本的 PowerShell 中运行）。`native/ReplyButtons.exe --latest` 可静默检查当前聊天能否读出上一条已完成回复。
+在插件目录运行 `orca plugin test .`、`orca plugin check .`。`native/build.ps1` 用于重新编译 `native/ReplyButtons.cs` 为 `native/ReplyButtons.exe`，以及 `native/AudioGain.cs` 为 `native/AudioGain.exe`（在允许本地脚本的 PowerShell 中运行；重新编译 ReplyButtons 前需先重启插件以释放 exe 占用）。`native/ReplyButtons.exe --latest` 可静默检查当前聊天能否读出上一条已完成回复。
 
 点击小喇叭没反应时，先看 `%TEMP%\orca-read-aloud\helper.log`：
 

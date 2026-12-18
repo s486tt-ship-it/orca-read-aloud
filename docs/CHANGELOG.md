@@ -3,6 +3,26 @@
 本文件记录「中文朗读」插件的每一次修改。每次提交前追加一条，写清：日期、版本、问题、原因、改动、验证方式。
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [3.5.0] - 2026-12-18
+
+### 新增
+
+- **音量调整功能，最高可放大到 200%**：面板新增「音量（%）」滑块（0–200，步进 10，默认 100），Orca 插件设置新增 `volume` 整数项（0–200），配置项 `volume` 经由 `speech.configure` 保存并将超界值限制到 0–200。
+  - 0%–100%：Edge 在线语音通过播放器音量、Windows 本地语音通过 `SpeechSynthesizer.Volume` 直接降低音量。
+  - 100%–200%：新增原生工具 `native/AudioGain.cs` / `native/AudioGain.exe`（`native/build.ps1` 一并编译），使用 Windows Media Foundation 把 MP3 或 WAV 解码为 16 位 PCM，按 `volume / 100` 缩放每个采样（超过 16 位范围时裁剪）写入临时 WAV 再播放；本地语音放大时改为 `SetOutputToWaveFile` 合成后同样放大播放。临时放大文件在播放完成或停止后清理。
+  - 在线语音分段播放时为每段按需放大；`speakReply` 中抽取 `volumeOf` 统一读取/限制音量。
+  - `speech.configure` 请求改为串行队列，避免快速拖动滑块时多个异步保存请求乱序导致旧值覆盖新值。
+
+### 修复
+
+- **停止朗读时可能残留半个在线合成 MP3**：中止正在预取的下一段 `edge_tts` 时先删除其输出文件，并接住该预取 Promise 的取消拒绝，避免临时音频残留或未处理的 Promise 拒绝。
+
+### 验证
+
+- `orca plugin test .`：9/9 通过（新增 `volumeOf` 范围/默认值测试，面板滑块与 worker 音量保存/裁剪测试更新）；`orca plugin validate .` 与 `orca plugin check .` 通过。
+- 实测 `native/AudioGain.exe`：24kHz/22050Hz 16 位 WAV 在 1.5x / 2x 增益下 RMS 精确放大（含轻微峰值裁剪）；MP3（Edge 语音输出）经 Media Foundation 解码后 1x / 1.5x / 2x 增益 RMS 分别为 3335.6 / 5003.5 / 6670.1。
+- 重新加载开发插件（3.5.0，批准新指纹）后：在真实 Orca 中分别用本地语音 160%、Edge 在线语音 200%、本地语音 50% 朗读测试文本，均正常开始并回到「朗读完成」，临时 WAV 文件已清理；面板截图确认音量滑块与数值显示正常（显示 160%）。在 200% 放大播放中途停止，状态变为「已停止」，`%TEMP%\orca-read-aloud` 中无残留 MP3/WAV（仅保留辅助进程日志）。
+
 ## [3.4.0] - 2026-12-18
 
 ### 修复 / 更正

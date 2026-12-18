@@ -58,17 +58,24 @@ test('auto reads a finished reply once, respects the switch, and stops on reques
   await worker.deactivate()
 })
 
-test('provider, voice and rate changes are saved and used by the next reply', async () => {
+test('provider, voice, rate and volume changes are saved and used by the next reply', async () => {
   const configs: unknown[] = []
   const worker = await mountWorker({ default(orca) {
     register(orca, (_text, cfg, _status, done) => { configs.push(cfg); done(0); return () => {} }, undefined, config)
   } })
-  await worker.request('speech.configure', { provider: 'local', voice: 'zh-CN-YunxiNeural', rate: 20 })
+  await worker.request('speech.configure', { provider: 'local', voice: 'zh-CN-YunxiNeural', rate: 20, volume: 160 })
   await worker.request('speech.start', { source: 'text', text: '试听' })
-  assert.deepEqual(configs, [{ autoRead: true, provider: 'local', voice: 'zh-CN-YunxiNeural', rate: 20 }])
-  assert.deepEqual(worker.host.data().settings, { provider: 'local', voice: 'zh-CN-YunxiNeural', rate: 20 })
+  assert.deepEqual(configs, [{ autoRead: true, provider: 'local', voice: 'zh-CN-YunxiNeural', rate: 20, volume: 160 }])
+  assert.deepEqual(worker.host.data().settings, { provider: 'local', voice: 'zh-CN-YunxiNeural', rate: 20, volume: 160 })
   await worker.request('speech.configure', { rate: 15 })
   assert.equal((await worker.request('speech.get')).config.rate, 20)
+  await worker.request('speech.configure', { volume: 250 })
+  assert.equal((await worker.request('speech.get')).config.volume, 200)
+  assert.equal(worker.host.data().settings.volume, 200)
+  await worker.request('speech.configure', { volume: Number.NaN })
+  assert.equal((await worker.request('speech.get')).config.volume, 200)
+  await worker.request('speech.configure', { volume: -5 })
+  assert.equal((await worker.request('speech.get')).config.volume, 0)
   await worker.deactivate()
 })
 

@@ -1,6 +1,6 @@
-import { atom, Badge, Button, Heading, plugin, read, Row, Select, Separator, set, Stack, Switch, Text, Textarea, type PanelContext } from 'orca'
+import { atom, Badge, Button, Heading, plugin, read, Row, Select, Separator, set, Slider, Stack, Switch, Text, Textarea, type PanelContext } from 'orca'
 import { initial, type State } from './protocol'
-import { EDGE_VOICES, RATES, rateLabel } from './settings'
+import { EDGE_VOICES, RATES, rateLabel, VOLUME_MAX, VOLUME_MIN, VOLUME_STEP } from './settings'
 
 const state = atom<State>(initial)
 const draft = atom('')
@@ -21,7 +21,7 @@ async function run(source: 'latest' | 'stop'): Promise<void> {
     set(state, { ...read(state), message: '朗读服务暂时不可用' })
   }
 }
-const PREVIEW = '你好，我是朗读插件。这段语音用来试听当前的音色和语速。'
+const PREVIEW = '你好，我是朗读插件。这段语音用来试听当前的音色、语速和音量。'
 async function preview(): Promise<void> {
   try {
     set(state, await plugin.request('speech.start', { source: 'text', text: PREVIEW }))
@@ -82,6 +82,10 @@ export default function Panel() {
       <Select label="语速" value={String(config.rate)}
         options={RATES.map(rate => ({ value: String(rate), label: rateLabel(rate) }))}
         onChange={value => void configure({ rate: Number(value) })} />
+      <Slider label="音量（%）" min={VOLUME_MIN} max={VOLUME_MAX} step={VOLUME_STEP} showValue
+        value={config.volume}
+        onChange={volume => { if (volume !== config.volume) void configure({ volume }) }} />
+      <Text muted size="xs">音量百分比，100% 为原始音量，最高可放大到 200%；超过 100% 时响度增强，过高可能失真。</Text>
       <Row gap="xs" wrap>
         <Button icon="play" disabled={playing} onPress={() => void run('latest')}>朗读上一条回复</Button>
         <Button variant="outline" disabled={playing} onPress={() => void preview()}>试听音色</Button>

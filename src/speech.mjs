@@ -2,9 +2,17 @@ import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { fileURLToPath } from 'node:url'
 
 const ROOT = join(tmpdir(), 'orca-read-aloud')
+const GAIN = fileURLToPath(new URL('../native/AudioGain.exe', import.meta.url))
 const MAX_CHARS = 6000
+
+// Volume is stored as a percentage, 0..200; 100 keeps the original loudness.
+export function volumeOf(config) {
+  const value = Number(config?.volume)
+  return Number.isFinite(value) ? Math.max(0, Math.min(200, Math.round(value))) : 100
+}
 
 // A killed player can leave its audio behind; keep the temp folder from growing forever.
 function cleanup() {
@@ -136,7 +144,10 @@ export async function synthesizeEdge(text, voice, rate, signal) {
     child.on('close', code => {
       signal?.removeEventListener('abort', abort)
       remove(textFile)
-      if (signal?.aborted) return reject(new Error('cancelled'))
+      if (signal?.aborted) {
+        remove(audioFile)
+        return reject(new Error('cancelled'))
+      }
       if (code === 0 && existsSync(audioFile)) return resolve()
       remove(audioFile)
       reject(new Error(error.trim() || `edge_tts ${code}`))
@@ -174,6 +185,51 @@ export function playFile(file, done, volume = 1) {
   return () => child.kill()
 }
 
+// Decode the file to 16-bit PCM and scale its samples, so volumes above 100% really get louder.
+export function amplifyFile(input, output, gain, done) {
+  const child = spawn(GAIN, [input, output, String(gain)], { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore'] })
+  let settled = false
+  const finish = code => {
+    if (settled) return
+    settled = true
+    done(code)
+  }
+  child.on('error', () => finish(2))
+  child.once('close', code => finish(code ?? 2))
+  return () => { if (!settled) { try { child.kill() } catch {} } }
+}
+
+// Amplify a synthesized file into a temporary WAV, play it, then remove the copy.
+export function playAmplified(file, gain, done) {
+  const boosted = tempFile('wav')
+  let stopped = false
+  let finished = false
+  let cancelStep
+  const finish = code => {
+    if (finished) return
+    finished = true
+    stopped = true
+    cancelStep = undefined
+    done(code)
+  }
+  cancelStep = amplifyFile(file, boosted, gain, code => {
+    if (stopped) { remove(boosted); finish(2); return }
+    if (code !== 0) { remove(boosted); finish(2); return }
+    cancelStep = playFile(boosted, playCode => {
+      remove(boosted)
+      finish(playCode)
+    }, 1)
+  })
+  return () => {
+    if (finished) return
+    stopped = true
+    cancelStep?.()
+    cancelStep = undefined
+    // The player or decoder may still hold the file; its close handler removes it again.
+    remove(boosted)
+  }
+}
+
 const LOCAL = String.raw`
 $ErrorActionPreference = 'Stop'
 [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
@@ -186,18 +242,69 @@ try {
   if (-not $voice) { exit 11 }
   $reader.SelectVoice($voice.VoiceInfo.Name)
   $reader.Rate = [int]$request.rate
-  $reader.SetOutputToDefaultAudioDevice()
+  if ($request.file) {
+    $reader.SetOutputToWaveFile([string]$request.file)
+  } else {
+    $level = [int]$request.volume
+    if ($level -lt 0) { $level = 0 } elseif ($level -gt 100) { $level = 100 }
+    $reader.Volume = $level
+    $reader.SetOutputToDefaultAudioDevice()
+  }
   $reader.Speak([string]$request.text)
 } finally { $reader.Dispose() }`
 
-export function speakLocal(text, rate, done) {
+function runPowershell(script, payload, done) {
   const exe = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-  const child = spawn(exe, ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-Command', LOCAL], { windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] })
-  child.on('error', () => {})
+  const child = spawn(exe, ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-Command', script], { windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] })
+  let settled = false
+  const finish = code => {
+    if (settled) return
+    settled = true
+    done(code ?? 2)
+  }
+  child.on('error', () => finish(2))
   child.stdin.on('error', () => {})
-  child.once('close', code => done(code ?? 2))
-  child.stdin.end(JSON.stringify({ text, rate: Math.max(-10, Math.min(10, Math.round(rate / 3))) }), 'utf8')
-  return () => child.kill()
+  child.once('close', code => finish(code))
+  child.stdin.end(JSON.stringify(payload), 'utf8')
+  return () => { if (!settled) { try { child.kill() } catch {} } }
+}
+
+export function speakLocal(text, rate, volume, done) {
+  const rateValue = Math.max(-10, Math.min(10, Math.round(rate / 3)))
+  const level = Number.isFinite(Number(volume)) ? Math.max(0, Math.min(200, Math.round(Number(volume)))) : 100
+  if (level <= 100) return runPowershell(LOCAL, { text, rate: rateValue, volume: level }, done)
+  // The Windows voice can only lower its own volume, so synthesize to a WAV,
+  // amplify its samples, then play the louder copy.
+  const wave = tempFile('wav')
+  const boosted = tempFile('wav')
+  let stopped = false
+  let completed = false
+  let cancelStep
+  const clean = () => { remove(wave); remove(boosted) }
+  const finish = code => {
+    if (completed) return
+    completed = true
+    stopped = true
+    cancelStep = undefined
+    clean()
+    done(code)
+  }
+  cancelStep = runPowershell(LOCAL, { text, rate: rateValue, file: wave }, code => {
+    if (stopped) { finish(2); return }
+    if (code !== 0) { finish(code); return }
+    cancelStep = amplifyFile(wave, boosted, level / 100, gainCode => {
+      if (stopped) { finish(2); return }
+      if (gainCode !== 0) { finish(2); return }
+      cancelStep = playFile(boosted, playCode => finish(playCode), 1)
+    })
+  })
+  return () => {
+    if (completed) return
+    stopped = true
+    cancelStep?.()
+    cancelStep = undefined
+    clean()
+  }
 }
 
 // Synthesize the next segment while the current one plays, so speech starts quickly.
@@ -219,10 +326,12 @@ export function speakReply(text, config, status, done) {
     for (const cancel of cancels) cancel()
     cancels.clear()
   }
+  const volume = volumeOf(config)
+  const gain = volume / 100
   const local = () => {
     status('已改用 Windows 本地语音')
     // 11 = no Chinese system voice; 12 tells the panel so, instead of "no reply found".
-    const cancel = speakLocal(clean(text), config.rate, code => finish(code === 11 ? 12 : code))
+    const cancel = speakLocal(clean(text), config.rate, volume, code => finish(code === 11 ? 12 : code))
     cancels.add(cancel)
   }
   ;(async () => {
@@ -247,14 +356,18 @@ export function speakReply(text, config, status, done) {
           return
         }
         const played = new Promise(resolve => {
-          const cancel = playFile(file, resolve)
+          const cancel = gain > 1 ? playAmplified(file, gain, resolve) : playFile(file, resolve, gain)
           cancels.add(cancel)
         })
         next = index + 1 < parts.length ? synthesizeEdge(parts[index + 1], config.voice, config.rate, controller.signal) : Promise.resolve(null)
         const code = await played
         remove(file)
         files.delete(file)
-        if (cancelled) return
+        if (cancelled) {
+          // A prefetched segment may still be synthesizing; let it clean up quietly.
+          next?.then(value => { if (value) remove(value) }, () => {})
+          return
+        }
         if (code !== 0) throw new Error(`player ${code}`)
       }
       finish(0)

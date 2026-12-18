@@ -6,7 +6,7 @@ export const initial: State = {
   playing: false,
   message: '准备就绪',
   connection: '正在连接聊天窗口',
-  config: { autoRead: true, provider: 'edge', voice: 'zh-CN-XiaoxiaoNeural', rate: 0 }
+  config: { autoRead: true, provider: 'edge', voice: 'zh-CN-XiaoxiaoNeural', rate: 0, volume: 100 }
 }
 
 declare module 'orca' {
