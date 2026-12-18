@@ -25,6 +25,9 @@ static class Reader {
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, int flags);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT point);
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+    struct POINT { public int X, Y; }
     static readonly TreeWalker Raw = TreeWalker.RawViewWalker;
     static readonly Condition Chats = Names("对话", "Conversation");
     static readonly Condition Actions = Names("复制消息", "Copy message", "智能体正在回复", "Agent is responding");
@@ -267,6 +270,99 @@ static class Reader {
         }
         protected override void Dispose(bool disposing) { if(disposing) tip.Dispose(); base.Dispose(disposing); }
     }
+    static bool Overlaps(Rect a, Rect b) {
+        return !a.IsEmpty && !b.IsEmpty && a.Left < b.Right && a.Right > b.Left && a.Top < b.Bottom && a.Bottom > b.Top;
+    }
+    // The user selected text in the chat document with Ctrl + left drag. Chromium exposes
+    // the selection through the document's TextPattern; keep only a range that lies in the chat pane.
+    static string ReadSelection(out string answerId) {
+        answerId = "-";
+        var snap = current;
+        if(snap == null || snap.Clip.IsEmpty) return "";
+        try {
+            var root = UI.FromHandle(host);
+            var docs = root.FindAll(TreeScope.Descendants, new PropertyCondition(UI.ControlTypeProperty, ControlType.Document));
+            foreach(UI doc in docs) {
+                TextPattern pattern;
+                try { pattern = doc.GetCurrentPattern(TextPattern.Pattern) as TextPattern; } catch(Exception) { continue; }
+                if(pattern == null) continue;
+                TextPatternRange[] ranges;
+                try { ranges = pattern.GetSelection(); } catch(Exception) { continue; }
+                foreach(var range in ranges) {
+                    string text;
+                    try { text = range.GetText(-1); } catch(Exception) { continue; }
+                    if(String.IsNullOrWhiteSpace(text)) continue;
+                    Rect first = Rect.Empty;
+                    try {
+                        foreach(var r in range.GetBoundingRectangles()) {
+                            if(r.IsEmpty || r.Width <= 0 || r.Height <= 0) continue;
+                            if(Overlaps(r, snap.Clip)) { first = r; break; }
+                        }
+                    } catch(Exception) { continue; }
+                    if(first.IsEmpty) continue;
+                    string id = "-";
+                    foreach(var row in snap.Answers) {
+                        try {
+                            if(Overlaps(first, row.Body.Current.BoundingRectangle)) { id = row.Key; break; }
+                        } catch(Exception) { }
+                    }
+                    answerId = id;
+                    return text.Trim();
+                }
+            }
+        } catch(Exception) { }
+        return "";
+    }
+    // Poll Ctrl + left drag in the chat pane; on release read the selection and hand it to the worker.
+    static void SelectionWatch() {
+        bool down = false, ctrl = false, moved = false, inChat = false;
+        POINT start = new POINT();
+        while(running) {
+            try {
+                bool pressed = (GetAsyncKeyState(0x01) & 0x8000) != 0;
+                bool ctrlDown = (GetAsyncKeyState(0x11) & 0x8000) != 0;
+                POINT point;
+                GetCursorPos(out point);
+                if(!down) {
+                    if(pressed) {
+                        down = true;
+                        ctrl = ctrlDown;
+                        moved = false;
+                        start = point;
+                        var snap = current;
+                        inChat = snap != null && !snap.Clip.IsEmpty && point.X >= snap.Clip.Left && point.X <= snap.Clip.Right && point.Y >= snap.Clip.Top && point.Y <= snap.Clip.Bottom;
+                    }
+                } else if(pressed) {
+                    if(ctrlDown) ctrl = true;
+                    if(Math.Abs(point.X - start.X) > 3 || Math.Abs(point.Y - start.Y) > 3) moved = true;
+                } else {
+                    down = false;
+                    bool fire = ctrl && moved && inChat && GetForegroundWindow() == host && !IsIconic(host);
+                    ctrl = moved = inChat = false;
+                    if(fire) {
+                        Thread.Sleep(70);
+                        if(GetForegroundWindow() == host && !IsIconic(host)) {
+                            string id = "-";
+                            string text = "";
+                            for(int attempt = 0; attempt < 3 && text.Length == 0; ++attempt) {
+                                if(attempt > 0) Thread.Sleep(60);
+                                text = ReadSelection(out id);
+                            }
+                            if(text.Length > 0) {
+                                Log("select " + id + " chars=" + text.Length);
+                                Send("SELECT " + id + " " + Convert.ToBase64String(Encoding.UTF8.GetBytes(text)));
+                            } else {
+                                Log("select empty");
+                            }
+                        }
+                    }
+                }
+            } catch(Exception error) {
+                Log("select watch error: " + error.GetType().Name + " " + error.Message);
+            }
+            Thread.Sleep(15);
+        }
+    }
     static IntPtr host;
     static volatile string playing = "";
     static string click;
@@ -427,6 +523,7 @@ static class Reader {
         Application.EnableVisualStyles();
         new Thread(Input) { IsBackground = true }.Start();
         new Thread(Watch) { IsBackground = true }.Start();
+        new Thread(SelectionWatch) { IsBackground = true }.Start();
         var timer = new System.Windows.Forms.Timer { Interval = 75 };
         timer.Tick += delegate {
             if(!running || app.HasExited) { Application.ExitThread(); return; }

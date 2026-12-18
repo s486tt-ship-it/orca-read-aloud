@@ -75,7 +75,10 @@ export function watch(onReply, onChange, onStop, enabled, onFail = () => {}) {
       } else if (event === 'ERROR') onChange('聊天窗口暂时不可用')
       else if (event === 'EMPTY') onFail('这条回复没有可朗读的文字')
       else if (event === 'MISS') onFail('没能定位这条回复，请在回复可见时重试')
-      else if (event === 'MANUAL' || (enabled && event === 'AUTO')) {
+      else if (event === 'SELECT') {
+        const text = Buffer.from(status || '', 'base64').toString('utf8')
+        if (text.trim()) onReply(id && id !== '-' ? id : '', text, false)
+      } else if (event === 'MANUAL' || (enabled && event === 'AUTO')) {
         onReply(id, Buffer.from(status, 'base64').toString('utf8'), event === 'AUTO')
       }
     })
