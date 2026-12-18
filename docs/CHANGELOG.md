@@ -3,6 +3,20 @@
 本文件记录「中文朗读」插件的每一次修改。每次提交前追加一条，写清：日期、版本、问题、原因、改动、验证方式。
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [3.3.0] - 2026-12-18
+
+### 改动
+
+- **「朗读文字」的快捷方式由 Ctrl+Enter 改为 Ctrl + 鼠标左键选中松开即朗读**：在输入框内按住 Ctrl 拖动左键选中文字，松开后自动朗读选中的部分；未选中文字不会触发，正在朗读时只提示先停止。已移除 Ctrl+Enter 提交。
+- 面板由 components（TSX）改为 HTML 面板（`src/panel.html`，`ui: "html"`）：Orca 的 components 面板不暴露鼠标与文本选区事件，无法实现上述交互。界面沿用 Orca 主题变量（`--orca-*`）绘制，原有设置项、按钮、提示、「一键粘贴」覆盖输入框和清空按钮全部保留。
+- 移除 `src/panel.tsx`、`src/panel.test.tsx`、`src/panel.check.ts`（components 面板专用）。
+
+### 验证
+
+- `orca plugin validate .`、`orca plugin check .` 通过；`orca plugin test .`：6/6 通过（worker 与剪贴板测试）。
+- 在 Chromium 中用模拟 `orca` 网关实测：Ctrl+左键拖选输入框文字松开后发出 `speech.start { source: "text", text: 选中文字 }`；「一键粘贴」两次均覆盖输入框。
+- 已重新加载开发插件并截图确认面板外观与状态显示正常。
+
 ## [3.2.0] - 2026-12-18
 
 ### 新增

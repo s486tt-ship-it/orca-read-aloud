@@ -1,0 +1,375 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>朗读</title>
+    <style>
+      :root { color-scheme: light; }
+      html.dark { color-scheme: dark; }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; }
+      body {
+        padding: 14px;
+        font: 13px/1.45 var(--orca-font-sans, system-ui, sans-serif);
+        color: var(--orca-foreground);
+        background: var(--orca-background);
+        -webkit-user-select: none;
+        user-select: none;
+      }
+      .stack { display: flex; flex-direction: column; gap: 12px; }
+      .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+      .between { justify-content: space-between; }
+      h1 { font-size: 15px; font-weight: 600; margin: 0; }
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 3px 9px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 500;
+        line-height: 1.3;
+        text-align: center;
+        background: var(--orca-muted);
+        color: var(--orca-muted-foreground);
+        max-width: 70%;
+      }
+      .badge.accent {
+        background: color-mix(in srgb, var(--orca-primary) 18%, transparent);
+        color: var(--orca-primary);
+      }
+      .switch {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        font-weight: 500;
+        cursor: pointer;
+        -webkit-user-select: none;
+        user-select: none;
+      }
+      .switch input { position: absolute; opacity: 0; pointer-events: none; }
+      .track {
+        position: relative;
+        flex: none;
+        width: 34px;
+        height: 20px;
+        border-radius: 999px;
+        background: var(--orca-input);
+        transition: background 0.15s ease;
+      }
+      .track::after {
+        content: '';
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: #fff;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+        transition: transform 0.15s ease;
+      }
+      .switch input:checked + .track { background: var(--orca-primary); }
+      .switch input:checked + .track::after { transform: translateX(14px); }
+      .switch input:focus-visible + .track { outline: 2px solid var(--orca-ring); outline-offset: 2px; }
+      .field { display: flex; flex-direction: column; gap: 5px; }
+      .field > span { font-size: 12px; font-weight: 500; }
+      select, textarea {
+        width: 100%;
+        font: inherit;
+        color: var(--orca-foreground);
+        background: var(--orca-card);
+        border: 1px solid var(--orca-input);
+        border-radius: var(--orca-radius, 6px);
+        padding: 6px 8px;
+      }
+      select { height: 32px; }
+      select:disabled { opacity: 0.5; cursor: default; }
+      textarea {
+        min-height: 74px;
+        resize: vertical;
+        line-height: 1.5;
+        -webkit-user-select: text;
+        user-select: text;
+      }
+      select:focus-visible, textarea:focus-visible {
+        outline: 2px solid var(--orca-ring);
+        outline-offset: -1px;
+      }
+      button {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 7px 10px;
+        font: 500 12.5px/1.2 var(--orca-font-sans, system-ui, sans-serif);
+        color: var(--orca-foreground);
+        background: var(--orca-card);
+        border: 1px solid var(--orca-border);
+        border-radius: var(--orca-radius, 6px);
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      button svg { width: 14px; height: 14px; flex: none; }
+      button.ghost {
+        color: var(--orca-muted-foreground);
+        background: transparent;
+        border-color: transparent;
+      }
+      button:hover:not(:disabled) {
+        background: var(--orca-accent);
+        color: var(--orca-accent-foreground);
+      }
+      button:focus-visible { outline: 2px solid var(--orca-ring); outline-offset: 1px; }
+      button:disabled { opacity: 0.45; cursor: default; }
+      .sep { border: 0; border-top: 1px solid var(--orca-border); margin: 0; }
+      .muted { margin: 0; font-size: 11.5px; line-height: 1.55; color: var(--orca-muted-foreground); }
+      .notice {
+        margin: 0;
+        padding: 6px 8px;
+        border-radius: 6px;
+        font-size: 11.5px;
+        line-height: 1.5;
+        color: var(--orca-foreground);
+        background: var(--orca-muted);
+      }
+      .notice[hidden] { display: none; }
+    </style>
+  </head>
+  <body>
+    <div class="stack">
+      <div class="row between">
+        <h1>朗读</h1>
+        <span id="badge" class="badge" role="status">准备就绪</span>
+      </div>
+      <label class="switch">
+        <span>朗读回复</span>
+        <input id="autoRead" type="checkbox" checked />
+        <span class="track"></span>
+      </label>
+      <p class="muted">自动朗读此聊天的新回复。<span id="connection">正在连接聊天窗口</span>。</p>
+      <label class="field">
+        <span>语音合成提供方</span>
+        <select id="provider">
+          <option value="edge">Edge 在线语音</option>
+          <option value="local">Windows 本地语音</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Edge 语音</span>
+        <select id="voice">
+          <option value="zh-CN-XiaoxiaoNeural">晓晓 · 女声（推荐）</option>
+          <option value="zh-CN-XiaoyiNeural">晓伊 · 女声</option>
+          <option value="zh-CN-YunxiNeural">云希 · 男声</option>
+          <option value="zh-CN-YunjianNeural">云健 · 男声</option>
+          <option value="zh-CN-YunyangNeural">云扬 · 男声</option>
+          <option value="zh-CN-liaoning-XiaobeiNeural">晓北 · 东北女声</option>
+          <option value="zh-CN-shaanxi-XiaoniNeural">晓妮 · 陕西女声</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>语速</span>
+        <select id="rate">
+          <option value="-20">慢 20%</option>
+          <option value="-10">慢 10%</option>
+          <option value="0">正常</option>
+          <option value="10">快 10%</option>
+          <option value="20">快 20%</option>
+          <option value="30">快 30%</option>
+        </select>
+      </label>
+      <div class="row">
+        <button id="latest" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3" /></svg>
+          朗读上一条回复
+        </button>
+        <button id="preview" type="button" class="outline">试听音色</button>
+        <button id="stop" type="button" class="outline" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2" /></svg>
+          停止
+        </button>
+      </div>
+      <hr class="sep" />
+      <label class="field">
+        <span>朗读文字</span>
+        <textarea id="text" rows="3" maxlength="6000" placeholder="输入或粘贴要朗读的文字"></textarea>
+      </label>
+      <div class="row">
+        <button id="speakText" type="button" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3" /></svg>
+          朗读文字
+        </button>
+        <button id="paste" type="button" class="outline">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+          一键粘贴
+        </button>
+        <button id="clear" type="button" class="ghost" disabled>清空</button>
+      </div>
+      <p id="notice" class="notice" hidden></p>
+      <p class="muted">按住 Ctrl 用鼠标左键选中文字，松开即朗读选中的内容；粘贴会覆盖输入框里的内容，输入的文字不会保存。</p>
+      <p class="muted">快捷键 Ctrl+Alt+R。在线语音更自然，朗读时会把文字发送到微软语音服务；网络不可用时自动改用 Windows 本地语音，不上传文字。</p>
+    </div>
+    <script>
+      const MAX_CHARS = 6000
+      const PREVIEW = '你好，我是朗读插件。这段语音用来试听当前的音色和语速。'
+      const $ = id => document.getElementById(id)
+      const el = {
+        badge: $('badge'),
+        autoRead: $('autoRead'),
+        connection: $('connection'),
+        provider: $('provider'),
+        voice: $('voice'),
+        rate: $('rate'),
+        latest: $('latest'),
+        preview: $('preview'),
+        stop: $('stop'),
+        text: $('text'),
+        speakText: $('speakText'),
+        paste: $('paste'),
+        clear: $('clear'),
+        notice: $('notice')
+      }
+      let state = {
+        playing: false,
+        message: '准备就绪',
+        connection: '正在连接聊天窗口',
+        config: { autoRead: true, provider: 'edge', voice: 'zh-CN-XiaoxiaoNeural', rate: 0 }
+      }
+      let draft = ''
+      let notice = ''
+      let ctrlSelect = false
+      let noticeTimer
+
+      function setNotice(message) {
+        notice = message || ''
+        el.notice.textContent = notice
+        el.notice.hidden = !notice
+      }
+
+      function render() {
+        el.badge.textContent = state.message
+        el.badge.classList.toggle('accent', !!state.playing)
+        el.autoRead.checked = !!state.config.autoRead
+        el.connection.textContent = state.connection
+        el.provider.value = state.config.provider
+        el.voice.value = state.config.voice
+        el.voice.disabled = state.config.provider !== 'edge'
+        el.rate.value = String(state.config.rate)
+        el.latest.disabled = state.playing
+        el.preview.disabled = state.playing
+        el.stop.disabled = !state.playing
+        el.speakText.disabled = state.playing || !draft.trim()
+        el.clear.disabled = !draft
+      }
+
+      function setState(next) {
+        if (!next) return
+        state = next
+        render()
+      }
+
+      function setDraft(value, keepNotice = false) {
+        draft = value
+        el.text.value = value
+        if (!keepNotice) setNotice('')
+        render()
+      }
+
+      async function configure(patch) {
+        try {
+          setState(await orca.plugin.request('speech.configure', patch))
+        } catch {
+          setState({ ...state, message: '无法保存设置，请重新打开面板' })
+        }
+      }
+
+      async function run(source) {
+        try {
+          setState(source === 'stop'
+            ? await orca.plugin.request('speech.stop')
+            : await orca.plugin.request('speech.start', { source: 'latest' }))
+        } catch {
+          setState({ ...state, message: '朗读服务暂时不可用' })
+        }
+      }
+
+      async function preview() {
+        try {
+          setState(await orca.plugin.request('speech.start', { source: 'text', text: PREVIEW }))
+        } catch {
+          setState({ ...state, message: '朗读服务暂时不可用' })
+        }
+      }
+
+      async function speakText(text) {
+        if (!text.trim()) {
+          setNotice('请先输入或粘贴要朗读的文字')
+          return
+        }
+        if (state.playing) {
+          setNotice('正在朗读中，请先停止')
+          return
+        }
+        try {
+          setState(await orca.plugin.request('speech.start', { source: 'text', text }))
+          setNotice('')
+        } catch {
+          setState({ ...state, message: '朗读服务暂时不可用' })
+        }
+      }
+
+      async function paste() {
+        try {
+          const { text } = await orca.plugin.request('speech.clipboard')
+          const value = String(text ?? '')
+          setDraft(value, true)
+          setNotice(!value.trim()
+            ? '剪贴板为空，已清空输入框'
+            : value.length > MAX_CHARS
+              ? `已粘贴，超过 ${MAX_CHARS} 字的部分不会朗读`
+              : '已粘贴剪贴板内容')
+        } catch {
+          setNotice('无法读取剪贴板，请手动粘贴')
+        }
+      }
+
+      el.autoRead.addEventListener('change', () => void configure({ autoRead: el.autoRead.checked }))
+      el.provider.addEventListener('change', () => void configure({ provider: el.provider.value === 'local' ? 'local' : 'edge' }))
+      el.voice.addEventListener('change', () => void configure({ voice: el.voice.value }))
+      el.rate.addEventListener('change', () => void configure({ rate: Number(el.rate.value) }))
+      el.latest.addEventListener('click', () => void run('latest'))
+      el.preview.addEventListener('click', () => void preview())
+      el.stop.addEventListener('click', () => void run('stop'))
+      el.speakText.addEventListener('click', () => void speakText(draft))
+      el.paste.addEventListener('click', () => void paste())
+      el.clear.addEventListener('click', () => { setDraft(''); setNotice('') })
+
+      el.text.addEventListener('input', () => {
+        draft = el.text.value
+        if (notice) setNotice('')
+        render()
+      })
+
+      // Ctrl + left-drag selection inside the text box: speaking starts on mouse release.
+      el.text.addEventListener('mousedown', event => {
+        ctrlSelect = event.button === 0 && (event.ctrlKey || event.metaKey)
+      })
+      window.addEventListener('mouseup', event => {
+        if (event.button !== 0 || !ctrlSelect) return
+        ctrlSelect = false
+        const start = el.text.selectionStart
+        const end = el.text.selectionEnd
+        if (end <= start) return
+        const selected = el.text.value.slice(start, end).trim()
+        if (!selected) return
+        setTimeout(() => void speakText(selected), 0)
+      })
+      window.addEventListener('blur', () => { ctrlSelect = false })
+
+      orca.plugin.on('speech.changed', value => setState(value))
+      orca.plugin.request('speech.get').then(setState).catch(() => {
+        setState({ ...state, message: '朗读服务暂时不可用' })
+      })
+      render()
+    </script>
+  </body>
+</html>

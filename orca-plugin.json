@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "read-aloud",
   "name": "中文朗读",
-  "version": "3.2.0",
+  "version": "3.3.0",
   "description": "自动朗读聊天回复，支持 Edge 晓晓等自然音色，离线时使用 Windows 本地语音。",
   "engines": { "orca": ">=1.4.248" },
   "execution": "trusted-worker",
@@ -19,7 +19,7 @@
       { "id": "reader", "text": "朗读", "icon": "play", "tooltip": "朗读上一条回复 (Ctrl+Alt+R)", "command": "toggle" }
     ],
     "panels": [
-      { "id": "read-aloud", "title": "朗读", "icon": "play", "entry": "src/panel.tsx", "ui": "components" }
+      { "id": "read-aloud", "title": "朗读", "icon": "play", "entry": "src/panel.html", "ui": "html" }
     ],
     "settings": [
       {
