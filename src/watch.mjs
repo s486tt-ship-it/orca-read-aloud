@@ -33,10 +33,18 @@ export function newTurn() {
   }
 }
 
-export function watch(onReply, onChange, onStop, enabled, onFail = () => {}) {
+/** @param {((message: string) => void)=} onFail */
+export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn) {
   const binary = fileURLToPath(new URL('../native/ReplyButtons.exe', import.meta.url))
   let child, retry, closed = false, lastChat, failures = 0
-  let pendingLatest
+  let pendingLatest, sequence = 0, selection = true, playing = ''
+  let turn, requestedAuto, manualKey, latestKey
+  function settleLatest(text = null) {
+    if (!pendingLatest) return
+    clearTimeout(pendingLatest.timer)
+    pendingLatest.resolve(text)
+    pendingLatest = undefined
+  }
   function send(line) {
     if (child?.stdin.writable) child.stdin.write(line + '\n')
   }
@@ -51,38 +59,56 @@ export function watch(onReply, onChange, onStop, enabled, onFail = () => {}) {
     }
   }
   function launch() {
-    const turn = newTurn()
-    child = spawn(binary, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], env: env() })
+    turn = newTurn()
+    requestedAuto = manualKey = undefined
+    child = start(binary, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], env: env() })
     child.on('error', () => onChange('朗读助手启动失败'))
     child.stdin.on('error', () => {})
     const lines = createInterface({ input: child.stdout })
     send('AUTO ' + Number(enabled))
+    send('SELECT ' + Number(selection))
+    send('PLAY ' + playing)
     lines.on('line', line => {
       if (closed) return
       const [event, id, status, key] = line.split(' ')
       if (event === 'SCAN') {
         failures = 0
-        if (lastChat && lastChat !== id) onStop()
+        if (lastChat && lastChat !== id) {
+          requestedAuto = manualKey = undefined
+          settleLatest()
+          onStop()
+        }
         lastChat = id
+        if (status === 'busy' || key !== requestedAuto) requestedAuto = undefined
+        if (status === 'busy') manualKey = undefined
         onChange(id === '-' ? '等待打开聊天窗口' : '已连接当前聊天')
         const read = turn(id, status, key, enabled)
-        if (read) send('READ ' + read)
+        if (read && read !== manualKey) {
+          requestedAuto = read
+          send('READ ' + read)
+        }
       } else if (event === 'STOP') onStop(id)
       else if (event === 'LATEST') {
-        const resolve = pendingLatest
-        pendingLatest = undefined
-        resolve?.(id && id !== '-' ? Buffer.from(status || '', 'base64').toString('utf8') : null)
+        if (!pendingLatest || id !== pendingLatest.id) return
+        if (!status || status === '-') return settleLatest()
+        latestKey = key
+        if (key) manualKey = key
+        settleLatest(Buffer.from(status, 'base64').toString('utf8'))
       } else if (event === 'ERROR') onChange('聊天窗口暂时不可用')
-      else if (event === 'EMPTY') onFail('这条回复没有可朗读的文字')
-      else if (event === 'MISS') onFail('没能定位这条回复，请在回复可见时重试')
-      else if (event === 'SELECT') {
-        const text = Buffer.from(status || '', 'base64').toString('utf8')
-        if (text.trim()) onReply(id && id !== '-' ? id : '', text, false)
-      } else if (event === 'MANUAL' || (enabled && event === 'AUTO')) {
-        onReply(id, Buffer.from(status, 'base64').toString('utf8'), event === 'AUTO')
+      else if (event === 'EMPTY') onFail?.('这条回复没有可朗读的文字')
+      else if (event === 'MISS') onFail?.('没能定位这条回复，请在回复可见时重试')
+      else if (event === 'MANUAL' || (event === 'SELECT' && selection) || event === 'AUTO') {
+        const auto = event === 'AUTO'
+        if (!id || !status || (auto && (!enabled || id !== requestedAuto || id === manualKey))) return
+        const text = Buffer.from(status, 'base64').toString('utf8')
+        if (!text.trim()) return
+        if (!auto) manualKey = id
+        requestedAuto = undefined
+        onReply(id === '-' ? '' : id, text, auto)
       }
     })
     child.on('close', () => {
+      settleLatest()
       if (closed) return
       onChange('正在重新连接聊天窗口')
       retry = setTimeout(launch, Math.min(30000, 1000 * 2 ** Math.min(5, failures++)))
@@ -90,20 +116,34 @@ export function watch(onReply, onChange, onStop, enabled, onFail = () => {}) {
   }
   launch()
   return {
-    playing(id) { send('PLAY ' + (id || '')) },
-    setAuto(value) { enabled = value; send('AUTO ' + Number(value)) },
-    latest() {
-      return new Promise(resolve => {
-        pendingLatest = resolve
-        send('LATEST')
-        setTimeout(() => {
-          if (pendingLatest === resolve) {
-            pendingLatest = undefined
-            resolve(null)
-          }
-        }, 4000)
-      })
+    playing(id) { playing = id || ''; send('PLAY ' + playing) },
+    setSelection(value) { selection = value; send('SELECT ' + Number(value)) },
+    cancelLatest: () => settleLatest(),
+    setAuto(value) {
+      if (enabled === value) return
+      enabled = value
+      turn = newTurn()
+      requestedAuto = undefined
+      send('AUTO ' + Number(value))
     },
-    close() { closed = true; clearTimeout(retry); pendingLatest = undefined; child.stdin.end(); child.kill() }
+    latestKey() { return latestKey },
+    latest() {
+      if (closed || !child.stdin.writable) return Promise.resolve(null)
+      if (pendingLatest) return pendingLatest.promise
+      latestKey = undefined
+      const id = String(++sequence)
+      let complete
+      const promise = new Promise(/** @param {(text: string | null) => void} resolve */ resolve => { complete = resolve })
+      pendingLatest = { id, promise, resolve: complete, timer: setTimeout(settleLatest, 4000) }
+      send('LATEST ' + id)
+      return promise
+    },
+    close() {
+      closed = true
+      clearTimeout(retry)
+      settleLatest()
+      child.stdin.end()
+      child.kill()
+    }
   }
 }

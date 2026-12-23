@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { clean, segments, volumeOf } from './speech.mjs'
+import { clean, segments, volumeOf, speakReply } from './speech.mjs'
 
 test('clean removes code fences and markdown before speaking', () => {
   const text = clean('# 标题\n\n这是 **重点**，见 [文档](https://example.com)。\n\n```js\nconst x = 1\n```\n- 第一项\n- 第二项')
@@ -21,4 +21,68 @@ test('volume is a 0..200 percentage with 100 as the default', () => {
   assert.equal(volumeOf({ volume: -5 }), 0)
   assert.equal(volumeOf({}), 100)
   assert.equal(volumeOf({ volume: Number.NaN }), 100)
+})
+
+test('technical text, mode differences, paragraph pauses and long text survive', () => {
+  assert.equal(clean('a < b 且 c > d。List<string>'), 'a < b 且 c > d。List<string>')
+  assert.equal(clean('|甲|乙|'), '甲，乙。')
+  assert.equal(clean('|甲|乙|', 'body'), '')
+  assert.equal(clean('**原文**', 'full'), '**原文**')
+  assert.equal(clean('API', 'code'), 'API')
+  assert.deepEqual(segments('第一句。\n第二句。'), ['第一句。', '第二句。'])
+  const long = '甲'.repeat(6199) + '𠮷'
+  const pieces = segments(long)
+  assert.equal(pieces.join(''), long)
+  assert.ok(pieces.every(piece => piece.length <= 220 && !/[\uD800-\uDBFF]$/.test(piece)))
+  assert.ok(segments('a'.repeat(110) + '\n' + 'b'.repeat(110)).every(piece => piece.length <= 220))
+})
+
+const edge = { volume: 100, provider: 'edge', voice: 'test', rate: 0 }
+test('a rejected prefetch falls back only for unread segments and releases both engines', async () => {
+  const spoken = []
+  let closed = 0
+  const create = () => ({
+    async prepare(text) {
+      if (text === '乙') throw Error('offline')
+      return 'sample.mp3'
+    },
+    async play(text, file) {
+      spoken.push([text, Boolean(file)])
+      await new Promise(resolve => setTimeout(resolve, 10))
+      return 0
+    },
+    release() {}, close() { closed++ }
+  })
+  const result = await new Promise(done => speakReply('甲\n乙\n丙', edge, () => {}, done, undefined, create))
+  assert.equal(result, 0)
+  assert.deepEqual(spoken, [['甲', true], ['乙', false], ['丙', false]])
+  assert.equal(closed, 2)
+})
+
+test('stop before startup, offline lock, live gain and paused navigation', async () => {
+  const actions = []
+  let snapshot
+  const create = onPosition => ({
+    prepare() { actions.push('online') },
+    play(text, file, cfg, offset, paused) {
+      actions.push([text, paused])
+      onPosition(offset * 20, 20)
+      return new Promise(() => {})
+    },
+    pause(value) { actions.push(value) }, volume(value) { actions.push(value) }, close() { actions.push('closed') }
+  })
+  speakReply('测试', edge, () => {}, () => {}, undefined, create)()
+  const cfg = { ...edge, offlineOnly: true }
+  const cancel = speakReply('甲\n乙', cfg, () => {}, () => {}, value => { snapshot = value }, create)
+  await Promise.resolve()
+  cancel.configure({ ...cfg, volume: 180 })
+  cancel.control({ action: 'pause' })
+  cancel.control({ action: 'next' })
+  assert.equal(snapshot.index, 1)
+  assert.equal(snapshot.paused, true)
+  cancel.control({ action: 'seek', value: 25 })
+  assert.equal(snapshot.elapsed, 10)
+  cancel.control({ action: 'resume' })
+  cancel()
+  assert.deepEqual(actions, [['甲', false], 180, true, 'closed', ['乙', true], 'closed', ['甲', true], false, 'closed'])
 })

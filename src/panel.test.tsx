@@ -56,3 +56,53 @@ test('paste overwrites the text box every time and reads typed text', async () =
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
 })
+
+test('the player routes pause, resume, jumps, seeking, queue and live volume changes', async () => {
+  const controls: unknown[] = []
+  const volumes: number[] = []
+  const current = { ...initial, playing: true, queued: 2, config: { ...defaults, volume: 140 },
+    playback: { index: 1, count: 5, elapsed: 32, duration: 110, paused: false, preview: '第二段', engine: defaults.provider } }
+  const host = mockHost({ requests: {
+    'speech.get': () => current,
+    'speech.control': input => {
+      controls.push(input)
+      if (input.action === 'pause') current.playback.paused = true
+      if (input.action === 'resume') current.playback.paused = false
+      if (input.action === 'clearQueue') current.queued = 0
+      return { ...current, playback: { ...current.playback } }
+    },
+    'speech.configure': patch => {
+      current.config = { ...current.config, ...patch }
+      volumes.push(current.config.volume)
+      return { ...current }
+    },
+    'speech.stop': () => ({ ...initial, message: '已停止' })
+  } })
+  const view = await mount(panel, { host, theme: 'dark' })
+  await view.press({ text: '暂停' })
+  assert.equal(view.find({ role: 'status' })?.text, '已暂停')
+  await view.press({ text: '上一段' })
+  await view.press({ text: '下一段' })
+  await view.press({ text: '继续' })
+  await view.press({ text: '−10 秒' })
+  await view.press({ text: '+10 秒' })
+  await view.slide({ label: '播放进度' }, 65)
+  await view.press({ label: '从头播放' })
+  await view.press({ text: '清空队列' })
+  assert.equal(view.find({ text: '清空队列' }), null)
+  await view.press({ text: '静音' })
+  await view.press({ text: '恢复声音' })
+  await view.press({ label: '重置音量为 100%' })
+  await view.slide({ label: '音量（%）' }, 180)
+  await view.press({ text: '停止' })
+  assert.equal(view.find({ role: 'status' })?.text, '已停止')
+  assert.deepEqual(volumes, [0, 140, 100, 180])
+  assert.deepEqual(controls, [
+    { action: 'pause' }, { action: 'previous' }, { action: 'next' }, { action: 'resume' },
+    { action: 'skip', value: -10 }, { action: 'skip', value: 10 }, { action: 'seek', value: 65 },
+    { action: 'restart' }, { action: 'clearQueue' }
+  ])
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})

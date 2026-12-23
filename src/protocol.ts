@@ -1,12 +1,37 @@
-import type { Config } from './settings'
+import { defaults, type Config } from './settings'
 
-export type State = { playing: boolean; message: string; connection: string; config: Config }
+export type Control = { action: 'pause' | 'resume' | 'previous' | 'next' | 'restart' | 'seek' | 'skip' | 'clearQueue'; value?: number }
+export type Playback = {
+  index: number
+  count: number
+  elapsed: number
+  duration: number
+  paused: boolean
+  preview: string
+  engine: Config['provider']
+}
+export type State = {
+  playing: boolean
+  fetching: boolean
+  settingsError: boolean
+  queued: number
+  playback: Playback | null
+  message: string
+  connection: string
+  config: Config
+  revision: number
+}
 export type Source = { source: 'latest' } | { source: 'text'; text: string }
 export const initial: State = {
   playing: false,
+  fetching: false,
+  settingsError: false,
+  queued: 0,
+  playback: null,
+  revision: 0,
   message: '准备就绪',
   connection: '正在连接聊天窗口',
-  config: { autoRead: true, provider: 'edge', voice: 'zh-CN-XiaoxiaoNeural', rate: 0, volume: 100 }
+  config: defaults
 }
 
 declare module 'orca' {
@@ -14,6 +39,7 @@ declare module 'orca' {
     'speech.get': { output: State }
     'speech.configure': { input: Partial<Config>; output: State }
     'speech.start': { input: Source; output: State }
+    'speech.control': { input: Control; output: State }
     'speech.stop': { output: State }
     'speech.clipboard': { output: { text: string } }
   }

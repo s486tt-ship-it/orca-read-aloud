@@ -132,6 +132,7 @@ static class AudioGain {
     }
 
     static int Main(string[] args) {
+        if (args.Length == 1 && args[0] == "--play") return Player.Run();
         if (args.Length < 3) {
             Console.Error.WriteLine("usage: AudioGain <input> <output> <gain>");
             return 2;
@@ -145,106 +146,122 @@ static class AudioGain {
         string input = Path.GetFullPath(args[0]);
         string output = Path.GetFullPath(args[1]);
         try {
-            Check(MFStartup(0x00020070, 0), "MFStartup");
-            try {
-                IMFSourceReader reader;
-                Check(MFCreateSourceReaderFromURL(input, IntPtr.Zero, out reader), "SourceReader");
-
-                uint channels = 1, rate = 24000;
-                try {
-                    IMFMediaType native;
-                    if (reader.GetNativeMediaType(FIRST_AUDIO_STREAM, 0, out native) == 0 && native != null) {
-                        uint value;
-                        if (native.GetUINT32(ref MF_MT_AUDIO_NUM_CHANNELS, out value) == 0 && value > 0 && value <= 2) channels = value;
-                        if (native.GetUINT32(ref MF_MT_AUDIO_SAMPLES_PER_SECOND, out value) == 0 && value >= 8000 && value <= 96000) rate = value;
-                    }
-                } catch {
-                    // Use the defaults above when the container has no readable format.
-                }
-
-                IMFMediaType target;
-                Check(MFCreateMediaType(out target), "CreateMediaType");
-                Guid major = MFMediaType_Audio, subtype = MFAudioFormat_PCM;
-                Check(target.SetGUID(ref MF_MT_MAJOR_TYPE, ref major), "SetGUID major");
-                Check(target.SetGUID(ref MF_MT_SUBTYPE, ref subtype), "SetGUID subtype");
-                target.SetUINT32(ref MF_MT_AUDIO_NUM_CHANNELS, channels);
-                target.SetUINT32(ref MF_MT_AUDIO_SAMPLES_PER_SECOND, rate);
-                target.SetUINT32(ref MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
-                target.SetUINT32(ref MF_MT_AUDIO_BLOCK_ALIGNMENT, channels * 2);
-                target.SetUINT32(ref MF_MT_AUDIO_AVG_BYTES_PER_SECOND, rate * channels * 2);
-                int hr = reader.SetCurrentMediaType(FIRST_AUDIO_STREAM, IntPtr.Zero, target);
-                if (hr < 0) {
-                    // Some decoders reject the container's rate/channel count; fall back to common output.
-                    channels = 1; rate = 24000;
-                    target.SetUINT32(ref MF_MT_AUDIO_NUM_CHANNELS, channels);
-                    target.SetUINT32(ref MF_MT_AUDIO_SAMPLES_PER_SECOND, rate);
-                    target.SetUINT32(ref MF_MT_AUDIO_BLOCK_ALIGNMENT, channels * 2);
-                    target.SetUINT32(ref MF_MT_AUDIO_AVG_BYTES_PER_SECOND, rate * channels * 2);
-                    hr = reader.SetCurrentMediaType(FIRST_AUDIO_STREAM, IntPtr.Zero, target);
-                }
-                Check(hr, "SetCurrentMediaType");
-
-                IMFMediaType current;
-                Check(reader.GetCurrentMediaType(FIRST_AUDIO_STREAM, out current), "GetCurrentMediaType");
-                uint bits = 0;
-                Check(current.GetUINT32(ref MF_MT_AUDIO_BITS_PER_SAMPLE, out bits), "bits");
-                if (bits != 16) throw new Exception("expected 16-bit PCM, got " + bits);
-                current.GetUINT32(ref MF_MT_AUDIO_NUM_CHANNELS, out channels);
-                current.GetUINT32(ref MF_MT_AUDIO_SAMPLES_PER_SECOND, out rate);
-                if (channels == 0) channels = 1;
-                if (rate == 0) rate = 24000;
-
-                MemoryStream pcm = new MemoryStream();
-                while (true) {
-                    uint actual, flags; long timestamp; IMFSample sample;
-                    Check(reader.ReadSample(FIRST_AUDIO_STREAM, 0, out actual, out flags, out timestamp, out sample), "ReadSample");
-                    if ((flags & 2) != 0) break; // MF_SOURCE_READERF_ENDOFSTREAM
-                    if (sample == null) continue;
-                    IMFMediaBuffer buffer;
-                    Check(sample.ConvertToContiguousBuffer(out buffer), "Contiguous");
-                    IntPtr ptr; uint max, len;
-                    Check(buffer.Lock(out ptr, out max, out len), "Lock");
-                    byte[] bytes = new byte[len];
-                    Marshal.Copy(ptr, bytes, 0, (int)len);
-                    buffer.Unlock();
-                    for (int i = 0; i + 1 < bytes.Length; i += 2) {
-                        short s = (short)(bytes[i] | (bytes[i + 1] << 8));
-                        double scaled = s * gain;
-                        int v = scaled >= 0 ? (int)(scaled + 0.5) : (int)(scaled - 0.5);
-                        if (v > 32767) v = 32767; else if (v < -32768) v = -32768;
-                        bytes[i] = (byte)(v & 0xFF);
-                        bytes[i + 1] = (byte)((v >> 8) & 0xFF);
-                    }
-                    pcm.Write(bytes, 0, bytes.Length);
-                }
-
-                byte[] data = pcm.ToArray();
-                using (BinaryWriter writer = new BinaryWriter(File.Create(output))) {
-                    int blockAlign = (int)(channels * 2);
-                    int byteRate = (int)(rate * blockAlign);
-                    writer.Write(Encoding.ASCII.GetBytes("RIFF"));
-                    writer.Write((uint)(36 + data.Length));
-                    writer.Write(Encoding.ASCII.GetBytes("WAVE"));
-                    writer.Write(Encoding.ASCII.GetBytes("fmt "));
-                    writer.Write(16);
-                    writer.Write((short)1);
-                    writer.Write((short)channels);
-                    writer.Write((int)rate);
-                    writer.Write(byteRate);
-                    writer.Write((short)blockAlign);
-                    writer.Write((short)16);
-                    writer.Write(Encoding.ASCII.GetBytes("data"));
-                    writer.Write((uint)data.Length);
-                    writer.Write(data);
-                }
-                return 0;
-            } finally {
-                MFShutdown();
-            }
+            uint channels, rate;
+            var data = Decode(input, gain, out channels, out rate);
+            WriteWave(output, data, channels, rate);
+            return 0;
         } catch (Exception ex) {
             Console.Error.WriteLine(ex.Message);
-            try { if (File.Exists(output)) File.Delete(output); } catch {}
             return 1;
+        }
+    }
+
+    public static byte[] Decode(string input, double gain, out uint channels, out uint rate) {
+        IMFSourceReader reader = null;
+        Check(MFStartup(0x00020070, 0), "MFStartup");
+        try {
+            Check(MFCreateSourceReaderFromURL(input, IntPtr.Zero, out reader), "SourceReader");
+
+            channels = 1; rate = 24000;
+            try {
+                IMFMediaType native;
+                if (reader.GetNativeMediaType(FIRST_AUDIO_STREAM, 0, out native) == 0 && native != null) {
+                    uint value;
+                    if (native.GetUINT32(ref MF_MT_AUDIO_NUM_CHANNELS, out value) == 0 && value > 0 && value <= 2) channels = value;
+                    if (native.GetUINT32(ref MF_MT_AUDIO_SAMPLES_PER_SECOND, out value) == 0 && value >= 8000 && value <= 96000) rate = value;
+                }
+            } catch {
+                // Use the defaults above when the container has no readable format.
+            }
+
+            IMFMediaType target;
+            Check(MFCreateMediaType(out target), "CreateMediaType");
+            Guid major = MFMediaType_Audio, subtype = MFAudioFormat_PCM;
+            Check(target.SetGUID(ref MF_MT_MAJOR_TYPE, ref major), "SetGUID major");
+            Check(target.SetGUID(ref MF_MT_SUBTYPE, ref subtype), "SetGUID subtype");
+            target.SetUINT32(ref MF_MT_AUDIO_NUM_CHANNELS, channels);
+            target.SetUINT32(ref MF_MT_AUDIO_SAMPLES_PER_SECOND, rate);
+            target.SetUINT32(ref MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
+            target.SetUINT32(ref MF_MT_AUDIO_BLOCK_ALIGNMENT, channels * 2);
+            target.SetUINT32(ref MF_MT_AUDIO_AVG_BYTES_PER_SECOND, rate * channels * 2);
+            int hr = reader.SetCurrentMediaType(FIRST_AUDIO_STREAM, IntPtr.Zero, target);
+            if (hr < 0) {
+                // Some decoders reject the container's rate/channel count; fall back to common output.
+                channels = 1; rate = 24000;
+                target.SetUINT32(ref MF_MT_AUDIO_NUM_CHANNELS, channels);
+                target.SetUINT32(ref MF_MT_AUDIO_SAMPLES_PER_SECOND, rate);
+                target.SetUINT32(ref MF_MT_AUDIO_BLOCK_ALIGNMENT, channels * 2);
+                target.SetUINT32(ref MF_MT_AUDIO_AVG_BYTES_PER_SECOND, rate * channels * 2);
+                hr = reader.SetCurrentMediaType(FIRST_AUDIO_STREAM, IntPtr.Zero, target);
+            }
+            Check(hr, "SetCurrentMediaType");
+
+            IMFMediaType current;
+            Check(reader.GetCurrentMediaType(FIRST_AUDIO_STREAM, out current), "GetCurrentMediaType");
+            uint bits = 0;
+            Check(current.GetUINT32(ref MF_MT_AUDIO_BITS_PER_SAMPLE, out bits), "bits");
+            if (bits != 16) throw new Exception("expected 16-bit PCM, got " + bits);
+            current.GetUINT32(ref MF_MT_AUDIO_NUM_CHANNELS, out channels);
+            current.GetUINT32(ref MF_MT_AUDIO_SAMPLES_PER_SECOND, out rate);
+            if (channels == 0) channels = 1;
+            if (rate == 0) rate = 24000;
+
+            MemoryStream pcm = new MemoryStream();
+            while (true) {
+                uint actual, flags; long timestamp; IMFSample sample;
+                Check(reader.ReadSample(FIRST_AUDIO_STREAM, 0, out actual, out flags, out timestamp, out sample), "ReadSample");
+                if ((flags & 2) != 0) break; // MF_SOURCE_READERF_ENDOFSTREAM
+                if (sample == null) continue;
+                IMFMediaBuffer buffer;
+                byte[] bytes;
+                try {
+                    Check(sample.ConvertToContiguousBuffer(out buffer), "Contiguous");
+                    try {
+                        IntPtr ptr; uint max, len;
+                        Check(buffer.Lock(out ptr, out max, out len), "Lock");
+                        try {
+                            bytes = new byte[len];
+                            Marshal.Copy(ptr, bytes, 0, (int)len);
+                        } finally { buffer.Unlock(); }
+                    } finally { Marshal.ReleaseComObject(buffer); }
+                } finally { Marshal.ReleaseComObject(sample); }
+                if (gain == 1) { pcm.Write(bytes, 0, bytes.Length); continue; }
+                for (int i = 0; i + 1 < bytes.Length; i += 2) {
+                    short s = (short)(bytes[i] | (bytes[i + 1] << 8));
+                    double scaled = s * gain;
+                    int v = scaled >= 0 ? (int)(scaled + 0.5) : (int)(scaled - 0.5);
+                    if (v > 32767) v = 32767; else if (v < -32768) v = -32768;
+                    bytes[i] = (byte)(v & 0xFF);
+                    bytes[i + 1] = (byte)((v >> 8) & 0xFF);
+                }
+                pcm.Write(bytes, 0, bytes.Length);
+            }
+
+            return pcm.ToArray();
+        } finally {
+            if (reader != null) Marshal.ReleaseComObject(reader);
+            MFShutdown();
+        }
+    }
+
+    static void WriteWave(string output, byte[] data, uint channels, uint rate) {
+        using (BinaryWriter writer = new BinaryWriter(File.Create(output))) {
+            int blockAlign = (int)(channels * 2);
+            int byteRate = (int)(rate * blockAlign);
+            writer.Write(Encoding.ASCII.GetBytes("RIFF"));
+            writer.Write((uint)(36 + data.Length));
+            writer.Write(Encoding.ASCII.GetBytes("WAVE"));
+            writer.Write(Encoding.ASCII.GetBytes("fmt "));
+            writer.Write(16);
+            writer.Write((short)1);
+            writer.Write((short)channels);
+            writer.Write((int)rate);
+            writer.Write(byteRate);
+            writer.Write((short)blockAlign);
+            writer.Write((short)16);
+            writer.Write(Encoding.ASCII.GetBytes("data"));
+            writer.Write((uint)data.Length);
+            writer.Write(data);
         }
     }
 }

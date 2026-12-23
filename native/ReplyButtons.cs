@@ -14,8 +14,7 @@ using System.Windows.Forms;
 using UI = System.Windows.Automation.AutomationElement;
 using Rect = System.Windows.Rect;
 
-// This helper never clicks Orca controls. The only text it returns is the UIA
-// text range of a finished assistant answer, up to its own Copy button.
+// Reads completed answers and explicit Ctrl selections without clicking Orca controls.
 // Set READALOUD_LOG to a file path to record what the helper sees and does.
 static class Reader {
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
@@ -134,7 +133,7 @@ static class Reader {
         if (!timestamp || x + side >= clip.Right) return Rectangle.Empty;
         return new Rectangle(x, (int)r.Top, side, side);
     }
-    static Snapshot Scan(IntPtr handle) {
+    static Snapshot Scan(IntPtr handle, bool diagnostics = false) {
         var result = new Snapshot { Window = handle };
         if(handle == IntPtr.Zero || IsIconic(handle)) return result;
         var root = UI.FromHandle(handle);
@@ -162,7 +161,8 @@ static class Reader {
             if(control.Current.ControlType != ControlType.Button) continue;
             var body = Raw.GetParent(control);
             string css = body.Current.ClassName;
-            if(!css.Contains("group relative max-w-full select-text") || !css.Contains("text-chat-foreground ")) continue;
+            var classes = new HashSet<string>(css.Split(' '));
+            if(!classes.Contains("select-text") || !classes.Contains("text-chat-foreground")) continue;
             var reply = Raw.GetNextSibling(control);
             if(reply == null || reply.Current.ControlType != ControlType.Button) continue;
             var name = reply.Current.Name;
@@ -173,7 +173,11 @@ static class Reader {
                 var label = sibling.Current.Name;
                 if(label.Contains("分支") || label.ToLowerInvariant().Contains("branch")) { finished = true; break; }
             }
+            if(!finished) continue;
             var row = new Answer { Body = body, Copy = control, Key = Id(body), Bounds = Position(control, clip) };
+            result.Answers.Add(row);
+            result.Latest = row;
+            if(!diagnostics) continue;
             var parts = new List<string>();
             for(var sib = control; sib != null; sib = Raw.GetNextSibling(sib)) {
                 var box = sib.Current.BoundingRectangle;
@@ -181,9 +185,6 @@ static class Reader {
                 if(parts.Count >= 10) break;
             }
             row.Row = String.Join(" | ", parts);
-            if(!finished) continue;
-            result.Answers.Add(row);
-            result.Latest = row;
         }
         return result;
     }
@@ -319,6 +320,11 @@ static class Reader {
         POINT start = new POINT();
         while(running) {
             try {
+                if(!selection || GetForegroundWindow() != host || IsIconic(host)) {
+                    down = false;
+                    Thread.Sleep(120);
+                    continue;
+                }
                 bool pressed = (GetAsyncKeyState(0x01) & 0x8000) != 0;
                 bool ctrlDown = (GetAsyncKeyState(0x11) & 0x8000) != 0;
                 POINT point;
@@ -333,7 +339,6 @@ static class Reader {
                         inChat = snap != null && !snap.Clip.IsEmpty && point.X >= snap.Clip.Left && point.X <= snap.Clip.Right && point.Y >= snap.Clip.Top && point.Y <= snap.Clip.Bottom;
                     }
                 } else if(pressed) {
-                    if(ctrlDown) ctrl = true;
                     if(Math.Abs(point.X - start.X) > 3 || Math.Abs(point.Y - start.Y) > 3) moved = true;
                 } else {
                     down = false;
@@ -369,7 +374,8 @@ static class Reader {
     static volatile bool running = true;
     static volatile Snapshot current;
     static volatile bool automatic = false;
-    static volatile bool latestRequest;
+    static volatile bool selection = true;
+    static string latestRequest;
     static void Send(string message) { Console.WriteLine(message); Console.Out.Flush(); }
     static void Input() {
         string line;
@@ -377,7 +383,8 @@ static class Reader {
             if(line.StartsWith("PLAY ")) playing = line.Substring(5);
             if(line.StartsWith("READ ")) Interlocked.Exchange(ref request, line.Substring(5));
             if(line == "AUTO 1" || line == "AUTO 0") automatic = line == "AUTO 1";
-            if(line == "LATEST") latestRequest = true;
+            if(line.StartsWith("SELECT ")) selection = line == "SELECT 1";
+            if(line.StartsWith("LATEST ")) Interlocked.Exchange(ref latestRequest, line.Substring(7));
         }
         running = false;
     }
@@ -396,22 +403,25 @@ static class Reader {
         // Hand the click to the watch loop, which owns the snapshot.
         Interlocked.Exchange(ref click, key);
     }
-    static void Watch() {
+    static void Watch(Func<Snapshot> scan) {
         string requested = null;
         int missed = 0;
         string lastState = null;
         while(running) {
             try {
-                var s = Scan(host);
+                var s = scan();
                 current = s;
                 missed = 0;
                 string state = (s.Chat.Length == 0 ? "-" : s.Chat) + " " + (s.Busy ? "busy" : "idle") + " " +
                     (s.Latest == null ? "-" : s.Latest.Key) + " n=" + s.Answers.Count;
                 if(state != lastState) { lastState = state; Log("scan " + state); }
-                if (latestRequest) {
-                    latestRequest = false;
+                // The worker counts consecutive scans, including identical idle frames.
+                Send("SCAN " + state);
+                string ticket = Interlocked.Exchange(ref latestRequest, null);
+                if (ticket != null) {
                     string answer = s.Latest == null ? "" : s.Latest.Read();
-                    Send(answer.Length > 0 ? "LATEST " + s.Latest.Key + " " + Convert.ToBase64String(Encoding.UTF8.GetBytes(answer)) : "LATEST -");
+                    string payload = answer.Length > 0 ? Convert.ToBase64String(Encoding.UTF8.GetBytes(answer)) + " " + s.Latest.Key : "-";
+                    Send("LATEST " + ticket + " " + payload);
                 }
                 string key = Interlocked.Exchange(ref click, null);
                 if(key != null) {
@@ -436,8 +446,10 @@ static class Reader {
                 Log("scan error: " + error.GetType().Name + " " + error.Message);
                 if(++missed == 5) Send("ERROR");
             }
+            if (host == IntPtr.Zero) continue;
             var fg = GetForegroundWindow();
-            Thread.Sleep(current != null && current.Answers.Any(a => !a.Bounds.IsEmpty) && (fg == host || Ours(fg)) ? 175 : 400);
+            bool visible = current != null && current.Chat.Length > 0 && (fg == host || Ours(fg));
+            Thread.Sleep(visible ? 175 : IsIconic(host) ? 1000 : 450);
         }
     }
     static string request;
@@ -490,6 +502,17 @@ static class Reader {
     [STAThread] static int Main(string[] args) {
         SetProcessDpiAwarenessContext(new IntPtr(-4));
         Console.OutputEncoding = new UTF8Encoding(false);
+        if(args.Length > 0 && args[0] == "--check-protocol") {
+            // Exercise the production scan publisher without reading a real conversation.
+            int frame = 0;
+            Watch(delegate {
+                frame++;
+                running = frame < 4;
+                return new Snapshot { Chat = "sample", Busy = frame == 1,
+                    Latest = new Answer { Key = frame == 1 ? "old" : "new" } };
+            });
+            return 0;
+        }
         Speaker.OnClicked = Clicked;
         var app = Process.GetProcessesByName("Orca").FirstOrDefault(p => p.MainWindowHandle != IntPtr.Zero);
         if(app == null) return 2;
@@ -502,7 +525,7 @@ static class Reader {
             return answer.Length > 0 ? 0 : 1;
         }
         if(args.Length > 0 && args[0] == "--check") {
-            var s = Scan(host);
+            var s = Scan(host, true);
             Console.WriteLine("Chat={0} Busy={1} Finished={2} Visible={3} Foreground={4}", s.Chat, s.Busy, s.Answers.Count, s.Answers.Count(a => !a.Bounds.IsEmpty), GetForegroundWindow() == host);
             Console.WriteLine("Clip={0}", s.Clip);
             foreach(var row in s.Answers) {
@@ -522,7 +545,7 @@ static class Reader {
         }
         Application.EnableVisualStyles();
         new Thread(Input) { IsBackground = true }.Start();
-        new Thread(Watch) { IsBackground = true }.Start();
+        new Thread(() => Watch(() => Scan(host))) { IsBackground = true }.Start();
         new Thread(SelectionWatch) { IsBackground = true }.Start();
         var timer = new System.Windows.Forms.Timer { Interval = 75 };
         timer.Tick += delegate {

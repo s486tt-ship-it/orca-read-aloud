@@ -1,0 +1,74 @@
+import { assert, test } from 'orca/testing'
+import { execFileSync } from 'node:child_process'
+import { EventEmitter } from 'node:events'
+import { PassThrough } from 'node:stream'
+import { fileURLToPath } from 'node:url'
+import { watch } from './watch.mjs'
+
+function fixture() {
+  const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), kill() {} })
+  const sent = [], replies = [], stops = []
+  child.stdin.on('data', chunk => sent.push(chunk.toString().trim()))
+  const monitor = watch((...args) => replies.push(args), () => {}, id => stops.push(id), true, undefined, () => child)
+  return { monitor, sent, replies, stops, emit: line => child.stdout.write(line + '\n') }
+}
+
+test('shipped helper emits every stable scan and the monitor requests one new reply', () => {
+  const exe = fileURLToPath(new URL('../native/ReplyButtons.exe', import.meta.url))
+  const scans = execFileSync(exe, ['--check-protocol'], { windowsHide: true, encoding: 'utf8', timeout: 8000 }).trim().split(/\r?\n/)
+  const { monitor, sent, replies, stops, emit } = fixture()
+  emit('SCAN sample idle old')
+  assert.equal(scans.length, 4)
+  for (const scan of scans) emit(scan)
+  emit(scans[3])
+  assert.deepEqual(sent.filter(line => line.startsWith('READ')), ['READ new'])
+  emit('AUTO new ' + Buffer.from('示例').toString('base64'))
+  monitor.setAuto(false)
+  for (const scan of scans) emit(scan)
+  emit('SCAN other idle old')
+  assert.deepEqual(replies, [['new', '示例', true]])
+  assert.deepEqual(stops, [undefined])
+  assert.equal(sent.filter(line => line.startsWith('READ')).length, 1)
+  monitor.close()
+})
+
+test('latest requests coalesce, ignore late replies and settle on close', async () => {
+  const { monitor, sent, emit } = fixture()
+  const first = monitor.latest()
+  const second = monitor.latest()
+  assert.deepEqual(sent.filter(line => line.startsWith('LATEST')), ['LATEST 1'])
+  monitor.cancelLatest()
+  assert.deepEqual(await Promise.all([first, second]), [null, null])
+  const current = monitor.latest()
+  emit('LATEST 1 ' + Buffer.from('过期').toString('base64'))
+  emit('LATEST 2 ' + Buffer.from('当前').toString('base64') + ' current-id')
+  assert.equal(await current, '当前')
+  assert.equal(monitor.latestKey(), 'current-id')
+  const pending = monitor.latest()
+  monitor.close()
+  assert.equal(await pending, null)
+})
+
+test('manual choices, chat switches and disabling auto invalidate stale automatic replies', () => {
+  const { monitor, emit, sent, replies } = fixture()
+  const sample = Buffer.from('示例').toString('base64')
+  function finishPage(id) {
+    emit('SCAN ' + id + ' busy old')
+    for (let i = 0; i < 3; i++) emit('SCAN ' + id + ' idle new')
+  }
+  finishPage('a')
+  emit('SCAN b idle history')
+  emit('AUTO new ' + sample)
+  finishPage('b')
+  monitor.setAuto(false)
+  monitor.setAuto(true)
+  emit('AUTO new ' + sample)
+  finishPage('c')
+  emit('MANUAL new ' + sample)
+  emit('AUTO new ' + sample)
+  monitor.setSelection(false)
+  emit('SELECT - ' + sample)
+  assert.equal(sent.filter(line => line === 'READ new').length, 3)
+  assert.deepEqual(replies, [['new', '示例', false]])
+  monitor.close()
+})

@@ -1,15 +1,14 @@
 import { defineCheck } from 'orca/testing'
+import { initial, type State } from './protocol'
 
+const playing: State = {
+  ...initial, playing: true, message: 'Edge 在线语音', connection: '已连接当前聊天',
+  config: { ...initial.config, rate: 10, volume: 150 },
+  playback: { index: 4, count: 16, elapsed: 83, duration: 252, engine: 'edge', paused: false,
+    preview: '我们可以从这里开始，先听一听新版本的朗读效果。' }
+}
 export default defineCheck({
-  fresh: {},
-  playing: {
-    requests: {
-      'speech.get': () => ({
-        playing: true,
-        message: '正在使用 Edge 在线语音',
-        connection: '已连接当前聊天',
-        config: { autoRead: true, provider: 'edge', voice: 'zh-CN-XiaoxiaoNeural', rate: 10 }
-      })
-    }
-  }
+  fresh: { requests: { 'speech.get': () => ({ ...initial, connection: '已连接当前聊天' }) } },
+  playing: { requests: { 'speech.get': () => playing } },
+  paused: { requests: { 'speech.get': () => ({ ...playing, queued: 2, playback: { ...playing.playback!, paused: true } }) } }
 })

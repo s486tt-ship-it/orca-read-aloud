@@ -1,0 +1,171 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Speech.AudioFormat;
+using System.Speech.Synthesis;
+using System.Text;
+using System.Threading;
+
+// One process per reading. All text crosses stdin in UTF-8 base64, never command arguments.
+static class Player {
+    [StructLayout(LayoutKind.Sequential, Pack = 2)]
+    struct Format {
+        public ushort Tag, Channels;
+        public uint Rate, BytesPerSecond;
+        public ushort Block, Bits, Extra;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct Header {
+        public IntPtr Data;
+        public int Length, Recorded;
+        public IntPtr User;
+        public uint Flags, Loops;
+        public IntPtr Next, Reserved;
+    }
+    [DllImport("winmm.dll")] static extern int waveOutOpen(out IntPtr device, uint id, ref Format format, IntPtr callback, IntPtr instance, uint flags);
+    [DllImport("winmm.dll")] static extern int waveOutPrepareHeader(IntPtr device, IntPtr header, int size);
+    [DllImport("winmm.dll")] static extern int waveOutWrite(IntPtr device, IntPtr header, int size);
+    [DllImport("winmm.dll")] static extern int waveOutUnprepareHeader(IntPtr device, IntPtr header, int size);
+    [DllImport("winmm.dll")] static extern int waveOutPause(IntPtr device);
+    [DllImport("winmm.dll")] static extern int waveOutRestart(IntPtr device);
+    [DllImport("winmm.dll")] static extern int waveOutReset(IntPtr device);
+    [DllImport("winmm.dll")] static extern int waveOutClose(IntPtr device);
+
+    static readonly int size = Marshal.SizeOf(typeof(Header));
+    static readonly int flagsOffset = (int)Marshal.OffsetOf(typeof(Header), "Flags");
+    static volatile int volume = 100;
+    static volatile bool paused, stopped;
+    static void Check(int result) {
+        if (result != 0) throw new InvalidOperationException("waveOut " + result);
+    }
+
+    // Keep at most three 40 ms buffers in the device, so gain changes take effect quickly.
+    sealed class Block : IDisposable {
+        readonly IntPtr device, data, header;
+        readonly short[] samples;
+        public int Length;
+        public Block(IntPtr output, int capacity) {
+            device = output;
+            samples = new short[capacity / 2];
+            data = Marshal.AllocHGlobal(capacity);
+            header = Marshal.AllocHGlobal(size);
+            Marshal.StructureToPtr(new Header { Data = data, Length = capacity }, header, false);
+            Check(waveOutPrepareHeader(device, header, size));
+        }
+        public bool Ready { get { return Length == 0 || (Marshal.ReadInt32(header, flagsOffset) & 1) != 0; } }
+        public void Submit(byte[] pcm, int offset) {
+            Length = Math.Min(samples.Length * 2, pcm.Length - offset);
+            Buffer.BlockCopy(pcm, offset, samples, 0, Length);
+            int level = volume;
+            for (int i = 0; i < Length / 2; i++) {
+                int value = samples[i] * level / 100;
+                samples[i] = (short)Math.Max(short.MinValue, Math.Min(short.MaxValue, value));
+            }
+            Marshal.Copy(samples, 0, data, Length / 2);
+            Marshal.WriteInt32(header, IntPtr.Size, Length);
+            Check(waveOutWrite(device, header, size));
+        }
+        public void Dispose() {
+            if (waveOutUnprepareHeader(device, header, size) == 0) {
+                Marshal.FreeHGlobal(header);
+                Marshal.FreeHGlobal(data);
+            }
+        }
+    }
+    static void Play(byte[] pcm, uint channels, uint rate, int start) {
+        if (pcm.Length == 0 || channels == 0 || rate == 0) throw new InvalidDataException();
+        int align = (int)channels * 2;
+        int perSecond = (int)rate * align;
+        int offset = (int)((long)(pcm.Length / align) * start / 10000) * align;
+        var format = new Format { Tag = 1, Channels = (ushort)channels, Rate = rate,
+            BytesPerSecond = (uint)perSecond, Block = (ushort)align, Bits = 16 };
+        IntPtr device;
+        Check(waveOutOpen(out device, UInt32.MaxValue, ref format, IntPtr.Zero, IntPtr.Zero, 0));
+        var blocks = new Block[3];
+        try {
+            for (int i = 0; i < blocks.Length; i++) blocks[i] = new Block(device, (int)(rate / 25) * align);
+            int position = offset, nextReport = offset, index = 0;
+            bool held = false;
+            while (!stopped && position < pcm.Length) {
+                if (position >= nextReport) {
+                    Console.WriteLine("POS {0} {1}", position * 1000L / perSecond, pcm.Length * 1000L / perSecond);
+                    nextReport = position + perSecond / 3;
+                }
+                if (paused != held) {
+                    held = paused;
+                    Check(held ? waveOutPause(device) : waveOutRestart(device));
+                }
+                var block = blocks[index];
+                if (held || !block.Ready) { Thread.Sleep(10); continue; }
+                position += block.Length;
+                block.Length = 0;
+                if (offset < pcm.Length) {
+                    block.Submit(pcm, offset);
+                    offset += block.Length;
+                }
+                index = (index + 1) % blocks.Length;
+            }
+        } finally {
+            waveOutReset(device);
+            foreach (var block in blocks) if (block != null) block.Dispose();
+            waveOutClose(device);
+        }
+    }
+
+    static int Segment(string[] fields, ref SpeechSynthesizer synth) {
+        int start = Int32.Parse(fields[1]);
+        string value = Encoding.UTF8.GetString(Convert.FromBase64String(fields[3]));
+        uint rate = 24000, channels = 1;
+        byte[] pcm;
+        if (fields[0] == "FILE") {
+            pcm = AudioGain.Decode(value, 1, out channels, out rate);
+        } else {
+            if (synth == null) {
+                synth = new SpeechSynthesizer();
+                var voice = synth.GetInstalledVoices().FirstOrDefault(v => v.Enabled && v.VoiceInfo.Culture.Name == "zh-CN");
+                if (voice == null) return 12;
+                synth.SelectVoice(voice.VoiceInfo.Name);
+            }
+            using (var stream = new MemoryStream()) {
+                synth.Rate = Int32.Parse(fields[2]);
+                synth.SetOutputToAudioStream(stream, new SpeechAudioFormatInfo((int)rate, AudioBitsPerSample.Sixteen, AudioChannel.Mono));
+                synth.Speak(value);
+                synth.SetOutputToNull();
+                pcm = stream.ToArray();
+            }
+        }
+        Play(pcm, channels, rate, start);
+        return 0;
+    }
+
+    public static int Run() {
+        var jobs = new System.Collections.Concurrent.BlockingCollection<string[]>();
+        new Thread(delegate() {
+            string line;
+            while ((line = Console.ReadLine()) != null) {
+                string[] fields = line.Split(' ');
+                if (fields[0] == "VOL") volume = Int32.Parse(fields[1]);
+                else if (fields[0] == "PAUSE") paused = fields[1] == "1";
+                else if (fields[0] == "FILE" || fields[0] == "LOCAL") jobs.Add(fields);
+            }
+            stopped = true;
+            jobs.CompleteAdding();
+        }) { IsBackground = true }.Start();
+        SpeechSynthesizer synth = null;
+        try {
+            foreach (var item in jobs.GetConsumingEnumerable()) {
+                if (stopped) break;
+                int code = Segment(item, ref synth);
+                Console.WriteLine("END " + code);
+                if (code != 0) return code;
+            }
+            return 0;
+        } catch (Exception error) {
+            Console.Error.WriteLine(error.GetType().Name);
+            return 2;
+        } finally {
+            if (synth != null) synth.Dispose();
+        }
+    }
+}

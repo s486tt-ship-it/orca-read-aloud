@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "read-aloud",
   "name": "中文朗读",
-  "version": "3.5.0",
+  "version": "3.6.0",
   "description": "自动朗读聊天回复，支持 Edge 晓晓等自然音色，离线时使用 Windows 本地语音。",
   "engines": { "orca": ">=1.4.248" },
   "execution": "trusted-worker",
@@ -28,6 +28,35 @@
         "description": "自动朗读此聊天的新回复。",
         "type": "boolean",
         "default": true
+      },
+      {
+        "key": "offlineOnly",
+        "title": "仅允许离线朗读",
+        "description": "强制使用 Windows 语音，包括试听、选中朗读和自动朗读。",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "selection",
+        "title": "Ctrl 选中朗读",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "mode",
+        "title": "朗读模式",
+        "type": "string",
+        "enum": ["smart", "body", "code", "full"],
+        "enumLabels": ["智能", "正文", "编程", "完整"],
+        "default": "smart"
+      },
+      {
+        "key": "arrival",
+        "title": "播放时收到新回复",
+        "type": "string",
+        "enum": ["skip", "queue", "replace"],
+        "enumLabels": ["跳过", "排队朗读", "替换自动朗读"],
+        "default": "skip"
       },
       {
         "key": "provider",

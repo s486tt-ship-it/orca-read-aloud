@@ -1,6 +1,6 @@
 import { assert, mountWorker, test } from 'orca/testing'
 import { register } from './worker'
-import { defaults } from './settings'
+import { defaults, readConfig, safeConfig } from './settings'
 
 type Spoken = { text: string; auto?: boolean }
 const config = { ...defaults }
@@ -65,7 +65,8 @@ test('provider, voice, rate and volume changes are saved and used by the next re
   } })
   await worker.request('speech.configure', { provider: 'local', voice: 'zh-CN-YunxiNeural', rate: 20, volume: 160 })
   await worker.request('speech.start', { source: 'text', text: '试听' })
-  assert.deepEqual(configs, [{ autoRead: true, provider: 'local', voice: 'zh-CN-YunxiNeural', rate: 20, volume: 160 }])
+  assert.deepEqual(configs, [{ autoRead: true, provider: 'local', voice: 'zh-CN-YunxiNeural', rate: 20, volume: 160,
+    mode: 'smart', arrival: 'skip', selection: true, offlineOnly: false }])
   assert.deepEqual(worker.host.data().settings, { provider: 'local', voice: 'zh-CN-YunxiNeural', rate: 20, volume: 160 })
   await worker.request('speech.configure', { rate: 15 })
   assert.equal((await worker.request('speech.get')).config.rate, 20)
@@ -96,5 +97,83 @@ test('reads clipboard text for the panel, and reports a failed read', async () =
   let error = ''
   try { await worker.request('speech.clipboard') } catch (e) { error = String(e) }
   assert.ok(error.includes('clipboard'))
+  await worker.deactivate()
+})
+
+test('missing settings fail closed, existing preferences and legacy settings survive', async () => {
+  const failure = { async get(): Promise<Record<string, unknown>> { throw Error('settings unavailable') } }
+  const first = await readConfig(failure)
+  assert.equal(first.provider, 'local')
+  assert.equal(first.offlineOnly, true)
+  assert.equal(first.autoRead, false)
+  assert.equal(first.selection, false)
+  const legacy = await readConfig({ async get() { return { provider: 'local', autoRead: false, volume: 70, rate: -10 } } })
+  assert.deepEqual(legacy, { ...defaults, provider: 'local', autoRead: false, volume: 70, rate: -10 })
+  assert.deepEqual(await readConfig(failure, legacy), legacy)
+  let cleanup!: () => void
+  const worker = await mountWorker({ default(orca) {
+    cleanup = register(orca, () => () => {}, undefined, safeConfig)
+  }, deactivate() { cleanup() } })
+  assert.equal((await worker.request('speech.get')).settingsError, true)
+  await worker.deactivate()
+})
+
+test('pending hotkey requests can be stopped without a late reply restarting audio', async () => {
+  let finish!: (text: string) => void
+  const spoken: string[] = []
+  const worker = await mountWorker({ default(orca) {
+    register(orca, text => { spoken.push(text); return () => {} }, () => ({
+      latest() { return new Promise(resolve => { finish = resolve }) },
+      close() {}, setAuto() {}, playing() {}
+    }))
+  } })
+  const pending = worker.command('toggle')
+  assert.equal((await worker.request('speech.get')).fetching, true)
+  await worker.command('toggle')
+  finish('已取消的朗读')
+  await pending
+  assert.deepEqual(spoken, [])
+  assert.equal((await worker.request('speech.get')).fetching, false)
+  assert.equal((await worker.request('speech.get')).message, '已停止')
+  await worker.deactivate()
+})
+
+test('queue deduplicates, advances in order, follows settings and clears on chat change', async () => {
+  const spoken: string[] = []
+  let reply!: (id: string, text: string, auto: boolean) => void
+  let changeChat!: () => void
+  let finish!: (code: number) => void
+  const worker = await mountWorker({ default(orca) {
+    register(orca, (text, _cfg, _status, done) => {
+      spoken.push(text)
+      finish = done
+      return () => {}
+    }, (onReply, _change, onStop) => {
+      reply = onReply
+      changeChat = onStop
+      return { latest: async () => null, close() {}, setAuto() {}, playing() {} }
+    })
+  } })
+  await worker.request('speech.configure', { arrival: 'queue' })
+  reply('a', '第一条', true)
+  reply('a', '第一条', true)
+  reply('b', '第二条', true)
+  reply('b', '第二条', true)
+  reply('c', '第三条', true)
+  assert.equal((await worker.request('speech.get')).queued, 2)
+  finish(0)
+  assert.deepEqual(spoken, ['第一条', '第二条'])
+  assert.equal((await worker.request('speech.get')).queued, 1)
+  changeChat()
+  finish(0)
+  assert.equal((await worker.request('speech.get')).queued, 0)
+  assert.equal((await worker.request('speech.get')).playing, false)
+  await worker.request('speech.configure', { arrival: 'replace' })
+  reply('d', '新自动', true)
+  reply('e', '最新自动', true)
+  reply('f', '手动打断', false)
+  reply('g', '手动优先', true)
+  assert.deepEqual(spoken, ['第一条', '第二条', '新自动', '最新自动', '手动打断'])
+  await worker.request('speech.stop')
   await worker.deactivate()
 })
