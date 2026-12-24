@@ -177,3 +177,30 @@ test('queue deduplicates, advances in order, follows settings and clears on chat
   await worker.request('speech.stop')
   await worker.deactivate()
 })
+
+test('pauses active reading on project switch and resumes on return', async () => {
+  const controls: string[] = []
+  let reply!: (id: string, text: string, auto: boolean) => void
+  let projectChange!: (previous: string, current: string) => void
+  const worker = await mountWorker({ default(orca) {
+    register(orca, (_text, _cfg, _status, _done, _progress) => {
+      const session = (() => {}) as (() => void) & { control(input: { action: string }): void; configure(): void }
+      session.control = input => controls.push(input.action)
+      session.configure = () => {}
+      return session
+    }, (onReply, _change, _stop, _enabled, _fail, _start, change) => {
+      reply = onReply
+      projectChange = change!
+      return { latest: async () => null, close() {}, setAuto() {}, playing() {} }
+    }, config)
+  } })
+  reply('a', '正在朗读', false)
+  projectChange('project-a', 'project-b')
+  assert.deepEqual(controls, ['pause'])
+  assert.equal((await worker.request('speech.get')).message, '切换项目，朗读已暂停')
+  projectChange('project-b', 'project-a')
+  assert.deepEqual(controls, ['pause', 'resume'])
+  assert.equal((await worker.request('speech.get')).message, '已恢复朗读')
+  await worker.request('speech.stop')
+  await worker.deactivate()
+})

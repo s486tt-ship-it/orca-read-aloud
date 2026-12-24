@@ -27,7 +27,7 @@ test('shipped helper emits every stable scan and the monitor requests one new re
   for (const scan of scans) emit(scan)
   emit('SCAN other idle old')
   assert.deepEqual(replies, [['new', '示例', true]])
-  assert.deepEqual(stops, [undefined])
+  assert.deepEqual(stops, [])
   assert.equal(sent.filter(line => line.startsWith('READ')).length, 1)
   monitor.close()
 })
@@ -70,5 +70,17 @@ test('manual choices, chat switches and disabling auto invalidate stale automati
   emit('SELECT - ' + sample)
   assert.equal(sent.filter(line => line === 'READ new').length, 3)
   assert.deepEqual(replies, [['new', '示例', false]])
+  monitor.close()
+})
+
+test('reports project changes without sending a stop command', () => {
+  const changes = []
+  const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), kill() {} })
+  const monitor = watch(() => {}, () => {}, () => { throw Error('unexpected stop') }, true, undefined, () => child,
+    (previous, current) => changes.push([previous, current]))
+  child.stdout.write('SCAN project-a idle reply-a\n')
+  child.stdout.write('SCAN project-b idle reply-b\n')
+  child.stdout.write('SCAN project-a idle reply-c\n')
+  assert.deepEqual(changes, [['project-a', 'project-b'], ['project-b', 'project-a']])
   monitor.close()
 })

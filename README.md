@@ -1,6 +1,28 @@
-# 中文朗读 3.6
+# 中文朗读 3.6.3
 
 Windows 桌面版 Orca 的朗读插件。支持 Edge 在线语音和 Windows 本地语音。打开右侧「朗读」面板即可使用。
+![中文朗读面板](docs/assets/panel-playing.png)
+
+中文朗读是一个面向 Windows Orca 的中文语音插件。它支持 Edge 在线语音和 Windows 本地语音，能自动朗读新回复，也能朗读指定回复、Ctrl 选区和自定义文字。
+
+## 功能
+
+- 自动朗读当前聊天的新回复，并保证同一回复只朗读一次
+- Edge 在线语音和 Windows 中文本地语音，支持离线锁定和在线失败回退
+- 回复工具栏播放按钮、暂停、继续、切段、快进快退、进度定位和实时音量
+- 智能、正文、编程、完整四种文本清理模式
+- 音量 0%–200%，支持静音、恢复和试听音色
+- Ctrl+鼠标选中聊天文字后直接朗读
+- 切换 Orca 项目时暂停当前朗读，切回原项目后从原进度继续
+
+## 开源协议
+
+本项目采用 [MIT License](LICENSE)。
+
+## 项目链接
+
+- GitHub: https://github.com/s486tt-ship-it/orca-read-aloud
+- Orca 社区插件目录: 预计提交至 Orca Community Plugins
 
 ## 直接使用
 

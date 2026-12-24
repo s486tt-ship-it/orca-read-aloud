@@ -118,6 +118,7 @@ export function createAudio(onPosition) {
       return player.request([file ? 'FILE' : 'LOCAL', offset, rate, encoded].join(' '))
     },
     pause(value) { player?.pause(value) },
+    seek(fraction) { player?.send('SEEK ' + Math.round(fraction * 10000)) },
     volume(value) { player?.send('VOL ' + value) },
     release(path) {
       if (path) rm(path, { force: true }, () => {})

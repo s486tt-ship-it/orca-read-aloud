@@ -119,7 +119,7 @@ static class Reader {
     }
     static Rectangle Position(UI copy, Rect clip) {
         Rect r = copy.Current.BoundingRectangle;
-        if (r.IsEmpty || r.Height < 12 || r.Top < clip.Top || r.Bottom > clip.Bottom) return Rectangle.Empty;
+        if (r.IsEmpty || r.Height < 10 || r.Right <= clip.Left || r.Left >= clip.Right || r.Bottom <= clip.Top || r.Top >= clip.Bottom) return Rectangle.Empty;
         double right = r.Right;
         bool timestamp = false;
         for(UI item = Raw.GetNextSibling(copy); item != null; item = Raw.GetNextSibling(item)) {
@@ -128,10 +128,18 @@ static class Reader {
             right = Math.Max(right, box.Right);
             if (item.Current.ControlType == ControlType.Text) timestamp = true;
         }
-        int side = (int)Math.Round(r.Height);
+        int side = Math.Max(22, Math.Min(28, (int)Math.Round(r.Height)));
         int x = (int)Math.Ceiling(right + side * 0.25);
-        if (!timestamp || x + side >= clip.Right) return Rectangle.Empty;
-        return new Rectangle(x, (int)r.Top, side, side);
+        if (!timestamp) return Rectangle.Empty;
+        int clipLeft = (int)Math.Ceiling(clip.Left);
+        int clipTop = (int)Math.Ceiling(clip.Top);
+        int clipRight = (int)Math.Floor(clip.Right);
+        int clipBottom = (int)Math.Floor(clip.Bottom);
+        if (x + side > clipRight - 4) x = clipRight - side - 4;
+        if (x < clipLeft + 4 || clipBottom - clipTop < side + 8) return Rectangle.Empty;
+        int y = (int)Math.Round(r.Top);
+        y = Math.Max(clipTop + 4, Math.Min(y, clipBottom - side - 4));
+        return new Rectangle(x, y, side, side);
     }
     static Snapshot Scan(IntPtr handle, bool diagnostics = false) {
         var result = new Snapshot { Window = handle };
@@ -194,6 +202,7 @@ static class Reader {
         public bool Playing;
         public DateTime HoldUntil = DateTime.MinValue;
         DateTime ignoreUntil = DateTime.MinValue;
+        bool hovered, pressed;
         readonly ToolTip tip = new ToolTip();
         public delegate void Clicked(string key);
         public static Clicked OnClicked;
@@ -212,17 +221,17 @@ static class Reader {
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
-            BackColor = Color.FromArgb(228,240,254);
-            ForeColor = Color.FromArgb(26,89,177);
+            BackColor = Color.FromArgb(248,250,252);
+            ForeColor = Color.FromArgb(100,116,139);
             AutoScaleMode = AutoScaleMode.None;
             Cursor = Cursors.Hand;
             DoubleBuffered = true;
             AccessibleRole = AccessibleRole.PushButton;
             SetPlaying(false);
-            MouseEnter += delegate { BackColor = Color.FromArgb(199,225,254); Log("hover " + Key); };
-            MouseLeave += delegate { BackColor = Color.FromArgb(228,240,254); Log("leave " + Key); };
-            MouseDown += delegate { BackColor = Color.FromArgb(170,206,246); Log("down " + Key + " button=" + MouseButtons); };
-            MouseUp += delegate { BackColor = Color.FromArgb(199,225,254); Log("up " + Key); };
+            MouseEnter += delegate { hovered = true; RefreshColors(); Log("hover " + Key); };
+            MouseLeave += delegate { hovered = pressed = false; RefreshColors(); Log("leave " + Key); };
+            MouseDown += delegate { pressed = true; RefreshColors(); Log("down " + Key + " button=" + MouseButtons); };
+            MouseUp += delegate { pressed = false; RefreshColors(); Log("up " + Key); };
             // Click, not MouseDown: a click that started on the chat row should not speak.
             Click += delegate {
                 Log("click " + Key + " playing=" + Playing + " foreground=" + (GetForegroundWindow() == host));
@@ -249,7 +258,17 @@ static class Reader {
             Playing = play;
             AccessibleName = play ? "停止朗读" : "朗读此回复";
             tip.SetToolTip(this, AccessibleName);
+            RefreshColors();
             Invalidate();
+        }
+        void RefreshColors() {
+            if (Playing) {
+                BackColor = pressed ? Color.FromArgb(191,219,254) : hovered ? Color.FromArgb(219,234,254) : Color.FromArgb(239,246,255);
+                ForeColor = Color.FromArgb(37,99,235);
+            } else {
+                BackColor = pressed ? Color.FromArgb(226,232,240) : hovered ? Color.FromArgb(241,245,249) : Color.FromArgb(248,250,252);
+                ForeColor = Color.FromArgb(100,116,139);
+            }
         }
         protected override void OnResize(EventArgs e) {
             base.OnResize(e);
@@ -262,7 +281,10 @@ static class Reader {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.ScaleTransform(Width/24f, Height/24f);
+            using(var background = new SolidBrush(BackColor)) using(var border = new Pen(Color.FromArgb(226,232,240), 1f))
             using(var brush = new SolidBrush(ForeColor)) using(var pen = new Pen(ForeColor,1.7f)) {
+                g.FillEllipse(background, 1, 1, 22, 22);
+                g.DrawEllipse(border, 1, 1, 22, 22);
                 if(Playing) { g.FillRectangle(brush,7,7,10,10); return; }
                 g.FillPolygon(brush, new [] { new Point(5,10),new Point(8,10),new Point(12,6),new Point(12,18),new Point(8,14),new Point(5,14) });
                 g.DrawArc(pen,9,8,7,8,-55,110);
@@ -467,7 +489,14 @@ static class Reader {
         // Our own speaker may hold the foreground for a moment while it is clicked.
         if (running && s != null && (foreground == host || Ours(foreground)) && !IsIconic(host)) {
             foreach(var row in s.Answers) {
-                if(row.Bounds.IsEmpty) { Skip(row.Key + " empty bounds"); continue; }
+                Speaker existing;
+                buttons.TryGetValue(row.Key, out existing);
+                if(row.Bounds.IsEmpty) {
+                    wanted.Add(row.Key);
+                    if(existing != null) existing.Hide();
+                    Skip(row.Key + " empty bounds");
+                    continue;
+                }
                 var point = new Point(row.Bounds.Left + row.Bounds.Width/2, row.Bounds.Top + row.Bounds.Height/2);
                 // Our own windows (a tooltip, an earlier button) may cover the point.
                 var top = GetAncestor(WindowFromPoint(point), 2);

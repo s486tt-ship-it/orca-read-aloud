@@ -24,7 +24,9 @@ type Connect = (
   change: (message: string) => void,
   stop: (id?: string) => void,
   enabled: boolean,
-  fail: (message: string) => void
+  fail: (message: string) => void,
+  start?: (...args: any[]) => any,
+  projectChange?: (previous: string, current: string) => void
 ) => Monitor
 const results: Record<number, string> = {
   0: '朗读完成', 2: '播放已中断', 10: '没有可朗读的文字', 11: '没有找到已完成的回复', 12: '没有可用的 Windows 中文语音'
@@ -44,6 +46,8 @@ export function register(
   let active: Job | undefined
   let monitor: Monitor | undefined
   let disposed = false
+  let suspendedProject: string | undefined
+  let suspendedPaused = false
   let request = 0
   let retry: ReturnType<typeof setTimeout> | undefined
   const queue: { id: string; text: string }[] = []
@@ -71,6 +75,8 @@ export function register(
     request++
     monitor?.cancelLatest?.()
     queue.length = 0
+    suspendedProject = undefined
+    suspendedPaused = false
     const current = active
     active = undefined
     current?.cancel()
@@ -89,6 +95,8 @@ export function register(
       code => {
         if (active !== job) return
         active = undefined
+        suspendedProject = undefined
+        suspendedPaused = false
         if (code !== 0 && code !== 10) queue.length = 0
         const next = queue.shift()
         if (next) begin(next.text, next.id, true)
@@ -127,6 +135,24 @@ export function register(
     if (!next.autoRead && active?.auto) stop()
     else active?.cancel.configure?.(next)
     return update({})
+  }
+  function projectChange(previous: string, current: string) {
+    if (!active || disposed) return
+    if (current === suspendedProject) {
+      suspendedProject = undefined
+      if (!suspendedPaused) {
+        active.cancel.control?.({ action: 'resume' })
+        update({ message: '已恢复朗读' })
+      } else update({ message: '已返回项目，朗读保持暂停' })
+      suspendedPaused = false
+      return
+    }
+    if (previous !== current && suspendedProject === undefined) {
+      suspendedProject = previous
+      suspendedPaused = state.playback?.paused ?? false
+      if (!suspendedPaused) active.cancel.control?.({ action: 'pause' })
+      update({ message: '切换项目，朗读已暂停' })
+    }
   }
 
   orca.commands.register('toggle', async () => {
@@ -200,7 +226,7 @@ export function register(
     }, config.autoRead, message => {
       if (!active && !state.fetching) report(message)
       void orca.log('朗读提示：' + message)
-    })
+    }, undefined, projectChange)
     monitor.setSelection?.(config.selection)
   }
   return () => {

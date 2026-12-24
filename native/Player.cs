@@ -36,6 +36,7 @@ static class Player {
     static readonly int flagsOffset = (int)Marshal.OffsetOf(typeof(Header), "Flags");
     static volatile int volume = 100;
     static volatile bool paused, stopped;
+    static int seek = -1;
     static void Check(int result) {
         if (result != 0) throw new InvalidOperationException("waveOut " + result);
     }
@@ -51,7 +52,12 @@ static class Player {
             data = Marshal.AllocHGlobal(capacity);
             header = Marshal.AllocHGlobal(size);
             Marshal.StructureToPtr(new Header { Data = data, Length = capacity }, header, false);
-            Check(waveOutPrepareHeader(device, header, size));
+            int result = waveOutPrepareHeader(device, header, size);
+            if (result != 0) {
+                Marshal.FreeHGlobal(header);
+                Marshal.FreeHGlobal(data);
+                Check(result);
+            }
         }
         public bool Ready { get { return Length == 0 || (Marshal.ReadInt32(header, flagsOffset) & 1) != 0; } }
         public void Submit(byte[] pcm, int offset) {
@@ -73,11 +79,15 @@ static class Player {
             }
         }
     }
+    static int ByteOffset(int length, int align, int start) {
+        int fraction = Math.Max(0, Math.Min(9999, start));
+        return (int)((long)(length / align) * fraction / 10000) * align;
+    }
     static void Play(byte[] pcm, uint channels, uint rate, int start) {
         if (pcm.Length == 0 || channels == 0 || rate == 0) throw new InvalidDataException();
         int align = (int)channels * 2;
         int perSecond = (int)rate * align;
-        int offset = (int)((long)(pcm.Length / align) * start / 10000) * align;
+        int offset = ByteOffset(pcm.Length, align, start);
         var format = new Format { Tag = 1, Channels = (ushort)channels, Rate = rate,
             BytesPerSecond = (uint)perSecond, Block = (ushort)align, Bits = 16 };
         IntPtr device;
@@ -88,6 +98,14 @@ static class Player {
             int position = offset, nextReport = offset, index = 0;
             bool held = false;
             while (!stopped && position < pcm.Length) {
+                int target = Interlocked.Exchange(ref seek, -1);
+                if (target >= 0) {
+                    Check(waveOutReset(device));
+                    foreach (var queued in blocks) queued.Length = 0;
+                    position = offset = nextReport = ByteOffset(pcm.Length, align, target);
+                    index = 0;
+                    held = false;
+                }
                 if (position >= nextReport) {
                     Console.WriteLine("POS {0} {1}", position * 1000L / perSecond, pcm.Length * 1000L / perSecond);
                     nextReport = position + perSecond / 3;
@@ -145,9 +163,16 @@ static class Player {
             string line;
             while ((line = Console.ReadLine()) != null) {
                 string[] fields = line.Split(' ');
-                if (fields[0] == "VOL") volume = Int32.Parse(fields[1]);
+                if (fields.Length < 2) continue;
+                int value;
+                if (fields[0] == "VOL" && Int32.TryParse(fields[1], out value)) volume = Math.Max(0, Math.Min(200, value));
                 else if (fields[0] == "PAUSE") paused = fields[1] == "1";
-                else if (fields[0] == "FILE" || fields[0] == "LOCAL") jobs.Add(fields);
+                else if (fields[0] == "SEEK" && Int32.TryParse(fields[1], out value)) Interlocked.Exchange(ref seek, value);
+                else if (fields[0] == "FILE" || fields[0] == "LOCAL") {
+                    // A seek received at the very end of the previous segment must expire here.
+                    Interlocked.Exchange(ref seek, -1);
+                    jobs.Add(fields);
+                }
             }
             stopped = true;
             jobs.CompleteAdding();

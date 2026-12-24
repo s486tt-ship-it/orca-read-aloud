@@ -82,7 +82,7 @@ export function speakReply(text, config, status, done, progress, create = create
   const parts = segments(text, 220, config.mode)
   let settings = { ...config, volume: volumeOf(config) }
   let online = settings.provider === 'edge' && !settings.offlineOnly
-  let player, closed = false, paused = false, index = 0, offset = 0
+  let player, seekTimer, closed = false, paused = false, index = 0, offset = 0
   const durations = parts.map(part => estimate(part, settings.rate))
   let duration = durations.reduce((sum, value) => sum + value, 0)
   let before = 0
@@ -91,14 +91,20 @@ export function speakReply(text, config, status, done, progress, create = create
     progress?.({ index, count: parts.length, elapsed: before + offset * durations[index], duration,
       preview: parts[index].slice(0, 80), engine: online ? 'edge' : 'local', paused })
   }
-  function finish(code) {
+  function stop() {
     if (closed) return
     closed = true
+    clearTimeout(seekTimer)
     player?.close()
+  }
+  function finish(code) {
+    if (closed) return
+    stop()
     done(code)
   }
-  function start(target, fraction = 0) {
+  function start(target, fraction = 0, dragging = false) {
     if (closed) return
+    clearTimeout(seekTimer)
     player?.close()
     if (!parts.length) return finish(10)
     index = target
@@ -113,7 +119,11 @@ export function speakReply(text, config, status, done, progress, create = create
     })
     player = audio
     report()
-    void run(audio).catch(() => { if (player === audio) finish(2) })
+    const launch = () => {
+      void run(audio).catch(() => { if (player === audio) finish(2) })
+    }
+    if (dragging) seekTimer = setTimeout(launch, 120)
+    else launch()
   }
   function fallback() {
     online = false
@@ -155,11 +165,19 @@ export function speakReply(text, config, status, done, progress, create = create
       report()
     }
   }
-  function seek(seconds) {
+  function jump(target, fraction, dragging = false) {
+    if (target === index && player) {
+      // The current PCM stays in the player. During synthesis, play() picks up the new offset.
+      offset = fraction
+      player.seek(fraction)
+      report()
+    } else start(target, fraction, dragging)
+  }
+  function seek(seconds, dragging = false) {
     let remaining = Math.max(0, Math.min(duration - 0.01, seconds))
     let target = 0
     while (target + 1 < parts.length && remaining >= durations[target]) remaining -= durations[target++]
-    start(target, remaining / durations[target])
+    jump(target, remaining / durations[target], dragging)
   }
   function control({ action, value }) {
     if (closed || !parts.length) return
@@ -167,19 +185,19 @@ export function speakReply(text, config, status, done, progress, create = create
       paused = action === 'pause'
       player?.pause(paused)
       report()
-    } else if (action === 'previous') start(Math.max(0, index - 1))
+    } else if (action === 'previous') jump(Math.max(0, index - 1), 0)
     else if (action === 'next' && index + 1 < parts.length) start(index + 1)
-    else if (action === 'restart') start(0)
-    else if (action === 'seek' && Number.isFinite(value)) seek(duration * value / 100)
+    else if (action === 'restart') jump(0, 0)
+    else if (action === 'seek' && Number.isFinite(value)) seek(duration * value / 100, true)
     else if (action === 'skip' && Number.isFinite(value)) seek(before + offset * durations[index] + value)
   }
   function configure(next) {
-    settings = next
+    settings = { ...next, volume: volumeOf(next) }
     if (online && (next.provider === 'local' || next.offlineOnly)) {
       online = false
       start(index, offset)
     } else player?.volume(volumeOf(next))
   }
-  queueMicrotask(() => start(0))
-  return Object.assign(() => { closed = true; player?.close() }, { control, configure })
+  queueMicrotask(() => { if (!player) start(0) })
+  return Object.assign(stop, { control, configure })
 }

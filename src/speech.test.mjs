@@ -82,7 +82,57 @@ test('stop before startup, offline lock, live gain and paused navigation', async
   assert.equal(snapshot.paused, true)
   cancel.control({ action: 'seek', value: 25 })
   assert.equal(snapshot.elapsed, 10)
+  await new Promise(resolve => setTimeout(resolve, 150))
   cancel.control({ action: 'resume' })
   cancel()
   assert.deepEqual(actions, [['甲', false], 180, true, 'closed', ['乙', true], 'closed', ['甲', true], false, 'closed'])
+})
+
+test('navigation creates a fresh player and preserves seek before playback starts', async () => {
+  const spoken = []
+  const sessions = []
+  const create = () => {
+    let closed = false
+    let pending = null
+    const audio = {
+      play(text, file, cfg, offset) {
+        spoken.push([text, offset, pending])
+        pending = null
+        return sessions.length === 2 ? Promise.resolve(0) : new Promise(() => {})
+      },
+      seek(fraction) { pending = fraction },
+      close() { closed = true },
+      get closed() { return closed },
+      release() {}
+    }
+    sessions.push(audio)
+    return audio
+  }
+  let result
+  const session = speakReply('甲\n乙', { ...edge, provider: 'local' }, () => {}, code => { result = code }, undefined, create)
+  await new Promise(resolve => setTimeout(resolve, 10))
+  session.control({ action: 'next' })
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(sessions.length, 2)
+  assert.equal(sessions[0].closed, true)
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(result, 0)
+  assert.deepEqual(spoken, [['甲', 0, null], ['乙', 0, null]])
+  session()
+
+  let pendingOffset
+  let resolvePrepare
+  const delayed = () => ({
+    prepare() { return new Promise(resolve => { resolvePrepare = () => resolve('sample.mp3') }) },
+    play(text, file, cfg, offset) { pendingOffset = offset; return new Promise(() => {}) },
+    seek() {},
+    release() {}, close() {}
+  })
+  const delayedSession = speakReply('丙丁', edge, () => {}, () => {}, undefined, delayed)
+  await new Promise(resolve => setTimeout(resolve, 10))
+  delayedSession.control({ action: 'seek', value: 50 })
+  resolvePrepare()
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.ok(pendingOffset > 0)
+  delayedSession()
 })

@@ -34,7 +34,7 @@ export function newTurn() {
 }
 
 /** @param {((message: string) => void)=} onFail */
-export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn) {
+export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn, onProjectChange = (_previous, _current) => {}) {
   const binary = fileURLToPath(new URL('../native/ReplyButtons.exe', import.meta.url))
   let child, retry, closed = false, lastChat, failures = 0
   let pendingLatest, sequence = 0, selection = true, playing = ''
@@ -76,7 +76,7 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn)
         if (lastChat && lastChat !== id) {
           requestedAuto = manualKey = undefined
           settleLatest()
-          onStop()
+          onProjectChange(lastChat, id)
         }
         lastChat = id
         if (status === 'busy' || key !== requestedAuto) requestedAuto = undefined
