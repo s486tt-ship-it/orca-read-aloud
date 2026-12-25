@@ -59,6 +59,8 @@ test('all Orca interface languages render playback and offline controls with mat
     const view = await mount(panel, { host, locale, theme: 'dark' })
     assert.equal(view.valueOf({ label: labels[locale] }), 'auto')
     assert.equal(view.valueOf({ label: t('音量（%）') }), 300)
+    assert.equal(view.valueOf({ label: t('朗读追踪') }), true)
+    assert.equal(view.valueOf({ label: t('框选颜色') }), '#348BFF')
     assert.ok(view.find({ text: t('暂停') }))
     assert.ok(view.find({ text: t('停止') }))
     assert.equal(view.find({ label: t('Edge 语音') }), null)
@@ -66,6 +68,30 @@ test('all Orca interface languages render playback and offline controls with mat
     assert.deepEqual(view.warnings, [])
     await view.unmount()
   }
+})
+
+test('tracking is on by default, keeps color when toggled and leaves the panel preview unframed', async () => {
+  const current = { ...initial, playing: true, config: { ...defaults },
+    playback: { index: 0, count: 1, elapsed: 1, duration: 5, paused: false,
+      preview: '第一句。第二句。', phrase: '第二句。', engine: defaults.provider } }
+  const host = mockHost({ requests: {
+    'speech.get': () => current,
+    'speech.configure': patch => {
+      current.config = { ...current.config, ...patch }
+      return { ...current }
+    }
+  } })
+  const view = await mount(panel, { locale: 'zh-CN', host })
+  assert.ok(view.find({ text: '第一句。第二句。' }))
+  assert.equal(view.find({ text: '第二句。' }), null)
+  await view.select({ label: '框选颜色' }, '#AB75FF')
+  await view.toggle({ label: '朗读追踪' })
+  assert.equal(view.find({ label: '框选颜色' }), null)
+  assert.equal(view.valueOf({ label: '朗读回复' }), true)
+  await view.toggle({ label: '朗读追踪' })
+  assert.equal(view.valueOf({ label: '框选颜色' }), '#AB75FF')
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
 })
 
 test('reads the latest reply and saves voice settings', async () => {

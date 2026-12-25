@@ -224,7 +224,8 @@ test('provider, voice, rate and volume changes are saved and used by the next re
   await worker.request('speech.configure', { provider: 'local', voice: 'zh-CN-YunxiNeural', rate: 20, volume: 160 })
   await worker.request('speech.start', { source: 'text', text: '试听' })
   assert.deepEqual(configs, [{ autoRead: true, provider: 'local', voice: 'zh-CN-YunxiNeural', rate: 20, volume: 160,
-    mode: 'smart', arrival: 'skip', selection: true, offlineOnly: false, language: 'zh-CN', uiLanguage: 'auto' }])
+    mode: 'smart', arrival: 'skip', selection: true, tracking: true, trackingColor: '#348BFF',
+    offlineOnly: false, language: 'zh-CN', uiLanguage: 'auto' }])
   assert.deepEqual(worker.host.data().settings, { provider: 'local', voice: 'zh-CN-YunxiNeural', rate: 20, volume: 160 })
   await worker.request('speech.configure', { rate: 15 })
   assert.equal((await worker.request('speech.get')).config.rate, 20)
@@ -261,6 +262,28 @@ test('reads clipboard text for the panel, and reports a failed read', async () =
   await worker.deactivate()
 })
 
+test('chat tracking persists, rejects invalid values and keeps legacy Ctrl selection independent', async () => {
+  const host = mockHost({ settings: { selection: false } })
+  let cleanup!: () => void
+  const start = () => mountWorker({
+    async default(orca) {
+      cleanup = register(orca, () => () => {}, undefined, await readConfig(orca.settings))
+    },
+    deactivate() { cleanup() }
+  }, { host })
+  let worker = await start()
+  assert.equal((await worker.request('speech.get')).config.tracking, true)
+  await worker.request('speech.configure', { tracking: false, trackingColor: '#F6C327' })
+  await worker.request('speech.configure', { trackingColor: '#FF0000\nMARK row 0 2' })
+  await worker.deactivate()
+  worker = await start()
+  const saved = (await worker.request('speech.get')).config
+  assert.equal(saved.tracking, false)
+  assert.equal(saved.trackingColor, '#F6C327')
+  assert.equal(saved.selection, false)
+  await worker.deactivate()
+})
+
 test('missing settings fail closed, existing preferences and legacy settings survive', async () => {
   const failure = { async get(): Promise<Record<string, unknown>> { throw Error('settings unavailable') } }
   const first = await readConfig(failure)
@@ -268,6 +291,7 @@ test('missing settings fail closed, existing preferences and legacy settings sur
   assert.equal(first.offlineOnly, true)
   assert.equal(first.autoRead, false)
   assert.equal(first.selection, false)
+  assert.equal(first.tracking, false)
   const legacy = await readConfig({ async get() { return { provider: 'local', autoRead: false, volume: 70, rate: -10 } } })
   assert.deepEqual(legacy, { ...defaults, provider: 'local', autoRead: false, volume: 70, rate: -10 })
   assert.deepEqual(await readConfig(failure, legacy), legacy)

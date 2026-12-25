@@ -1,11 +1,12 @@
 import { existsSync, lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { interfaceLocale, translator } from './messages.ts'
 import { interfaceLanguages, languageLabel, languages, voiceLabel, voicesFor } from './languages.ts'
-import { ARRIVALS, MODES } from './settings.ts'
+import { ARRIVALS, MODES, TRACKING_COLORS } from './settings.ts'
 
 const titles = {
   language: '朗读语言', uiLanguage: '界面语言', autoRead: '朗读回复', offlineOnly: '仅允许离线朗读',
   selection: 'Ctrl 选中朗读', mode: '朗读模式', arrival: '播放时收到新回复', provider: '语音合成提供方',
+  tracking: '朗读追踪', trackingColor: '框选颜色',
   voice: 'Edge 语音', rate: '语速', volume: '音量'
 }
 
@@ -40,6 +41,7 @@ export function localizeManifest(source, locale) {
     language: languageNames,
     uiLanguage: languageNames,
     voice: voiceNames,
+    trackingColor: Object.fromEntries(TRACKING_COLORS.map(item => [item.value, t(item.label)])),
     provider: { edge: t('Edge 在线语音'), local: t('Windows 本地语音') },
     mode: Object.fromEntries(MODES.map(item => [item.value, t(item.label).split(' · ')[0]])),
     arrival: Object.fromEntries(ARRIVALS.map(item => [item.value, t(item.label)]))
@@ -47,6 +49,7 @@ export function localizeManifest(source, locale) {
   for (const setting of settings) {
     const key = setting.key
     if (titles[key]) setting.title = t(titles[key])
+    if (key === 'tracking') setting.description = t('在对话中框出当前句，必要时自动滚动。')
     if (key === 'provider') setting.description = t('在线朗读会将文字发送到微软语音服务')
     if (key === 'voice') setting.description = t('音色按语言分别记忆。')
     if (key === 'rate') setting.enumLabels[setting.enum.indexOf(0)] = t('正常')

@@ -5,54 +5,108 @@ export function volumeOf(config) {
   return clampVolume(Number(config?.volume)) ?? 100
 }
 
-export function clean(text, mode = 'smart', language = 'zh-CN') {
-  const raw = String(text || '').replaceAll('\r', '').trim()
+// Keep source coordinates through each cleanup pass so repeated sentences and
+// transformed text (such as API → A P I) still point to their original ranges.
+function cleanText(text, mode, language) {
+  let content = String(text || '')
+  let starts, ends
+  function replace(pattern, replacement) {
+    let cursor = 0
+    const output = [], nextStarts = [], nextEnds = []
+    function copy(from, to) {
+      output.push(content.slice(from, to))
+      for (let i = from; i < to; i++) {
+        nextStarts.push(starts ? starts[i] : i)
+        nextEnds.push(ends ? ends[i] : i + 1)
+      }
+    }
+    for (const match of content.matchAll(pattern)) {
+      copy(cursor, match.index)
+      cursor = match.index + match[0].length
+      if (replacement === '$1') {
+        copy(...match.indices[1])
+      } else {
+        const value = typeof replacement === 'function' ? replacement(...match) : replacement
+        output.push(value)
+        for (let i = 0; i < value.length; i++) {
+          nextStarts.push(starts ? starts[match.index] : match.index)
+          nextEnds.push(ends ? ends[cursor - 1] : cursor)
+        }
+      }
+    }
+    if (!output.length) return
+    copy(cursor, content.length)
+    content = output.join('')
+    starts = nextStarts
+    ends = nextEnds
+  }
+  function result() {
+    const offset = content.length - content.trimStart().length
+    return { content: content.trim(), span: (start, end) => ({
+      start: starts ? starts[offset + start] : offset + start,
+      end: ends ? ends[offset + end - 1] : offset + end
+    }) }
+  }
+  replace(/\r/g, '')
   const chinese = language.startsWith('zh')
-  if (mode === 'full') return raw
+  if (mode === 'full') return result()
   if (mode === 'code') {
     // Keep operators, indentation, identifiers and URLs verbatim.
-    return raw.replace(/```(?:[\w.+#-]*[ \t]*\n)?([\s\S]*?)```/g, '$1').replace(/`([^`\n]+)`/g, '$1').trim()
+    replace(/```(?:[\w.+#-]*[ \t]*\n)?([\s\S]*?)```/dg, '$1')
+    replace(/`([^`\n]+)`/dg, '$1')
+    return result()
   }
-  return raw
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/`([^`]+)`/g, '$1')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/^[ \t]{0,3}#{1,6}[ \t]+/gm, '')
-    .replace(/\*\*|__|~~/g, '')
-    .replace(/^[ \t]*[-*+][ \t]+/gm, '')
-    .replace(/^[ \t]*\|(.+)\|[ \t]*$/gm, (_, cells) => {
-      if (mode === 'body' || /^[-:|\s]+$/.test(cells)) return ' '
-      return cells.split('|').map(cell => cell.trim()).join(chinese ? '，' : ', ') + (chinese ? '。' : '.')
-    })
-    .replace(/<\/?(?:p|br|div|span|em|strong|li|ol|ul|h[1-6]|a|img|code|pre)\b[^<>\n]*>/gi, ' ')
-    .replace(/https?:\/\/[^\s，。！？；]+/gi, chinese ? '链接' : ' ')
-    .replace(/\b(?:API|CPU|GPU|IP|URL|SQL|HTTP|HTTPS|npm)\b/gi, word => word.toUpperCase().split('').join(' '))
-    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, ' ')
-    .replace(/[ \t]+/g, ' ')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim()
+  replace(/^\s+|\s+$/g, '')
+  replace(/```[\s\S]*?```/g, ' ')
+  replace(/`([^`]+)`/dg, '$1')
+  replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+  replace(/\[([^\]]+)\]\([^)]*\)/dg, '$1')
+  replace(/^[ \t]{0,3}#{1,6}[ \t]+/gm, '')
+  replace(/\*\*|__|~~/g, '')
+  replace(/^[ \t]*[-*+][ \t]+/gm, '')
+  replace(/^[ \t]*\|(.+)\|[ \t]*$/gm, (_, cells) => {
+    if (mode === 'body' || /^[-:|\s]+$/.test(cells)) return ' '
+    return cells.split('|').map(cell => cell.trim()).join(chinese ? '，' : ', ') + (chinese ? '。' : '.')
+  })
+  replace(/<\/?(?:p|br|div|span|em|strong|li|ol|ul|h[1-6]|a|img|code|pre)\b[^<>\n]*>/gi, ' ')
+  replace(/https?:\/\/[^\s，。！？；]+/gi, chinese ? '链接' : ' ')
+  replace(/\b(?:API|CPU|GPU|IP|URL|SQL|HTTP|HTTPS|npm)\b/gi, word => word.toUpperCase().split('').join(' '))
+  replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, ' ')
+  replace(/[ \t]+/g, ' ')
+  replace(/\n{3,}/g, '\n\n')
+  return result()
 }
 
-export function segments(text, max = 220, mode = 'smart', language = 'zh-CN') {
-  const content = clean(text, mode, language)
+export function clean(text, mode = 'smart', language = 'zh-CN') {
+  return cleanText(text, mode, language).content
+}
+
+function readingParts(text, max, mode, language) {
+  const { content, span } = cleanText(text, mode, language)
   if (!content) return []
   const parts = []
   let buffer = ''
+  let start = 0, cursor = 0
+  function add(value, offset) {
+    parts.push({ text: value, span: (from, to) => span(offset + from, offset + to) })
+  }
+  function flush() {
+    if (buffer) add(buffer, start)
+    buffer = ''
+  }
   // Short source lines share a request, retaining newlines. Prose keeps its paragraph breaks.
   const units = mode === 'code' ? content.split(/(?<=\n)/u) : content.split(/(?<=[。！？!?；;؟؛।\n])|(?<=\.)(?=\s)/u)
   for (const unit of units) {
+    const offset = cursor
+    cursor += unit.length
     const piece = unit.endsWith('\n') ? unit.slice(0, -1) : unit
     if (!piece.trim()) {
-      if (buffer) parts.push(buffer)
-      buffer = ''
+      flush()
       continue
     }
     const separator = mode === 'code' && buffer ? '\n' : ''
-    if (buffer && buffer.length + separator.length + piece.length > max) {
-      parts.push(buffer)
-      buffer = ''
-    }
+    if (buffer && buffer.length + separator.length + piece.length > max) flush()
+    if (!buffer) start = offset
     buffer += (buffer ? separator : '') + piece
     while (buffer.length > max) {
       const head = buffer.slice(0, max)
@@ -60,16 +114,28 @@ export function segments(text, max = 220, mode = 'smart', language = 'zh-CN') {
       let cut = soft > max / 2 ? soft + 1 : max
       if (/[\uD800-\uDBFF]/.test(buffer[cut - 1])) cut--
       if (cut <= 0) cut = 2
-      parts.push(buffer.slice(0, cut).trim())
-      buffer = buffer.slice(cut).trimStart()
+      const first = buffer.slice(0, cut)
+      add(first.trim(), start + first.length - first.trimStart().length)
+      const tail = buffer.slice(cut)
+      buffer = tail.trimStart()
+      start += cut + tail.length - buffer.length
     }
-    if (mode !== 'code' && buffer && unit.endsWith('\n')) {
-      parts.push(buffer)
-      buffer = ''
-    }
+    if (mode !== 'code' && unit.endsWith('\n')) flush()
   }
-  if (buffer) parts.push(buffer)
+  flush()
   return parts
+}
+
+export function segments(text, max = 220, mode = 'smart', language = 'zh-CN') {
+  return readingParts(text, max, mode, language).map(part => part.text)
+}
+
+function sentencesOf(text, segmenter) {
+  return Array.from(segmenter.segment(text), ({ index, segment }) => {
+    const start = index + segment.length - segment.trimStart().length
+    const end = index + segment.trimEnd().length
+    return { start, end }
+  }).filter(({ start, end }) => end > start)
 }
 
 function estimate(text, rate) {
@@ -81,18 +147,36 @@ function estimate(text, rate) {
 // A seek or fallback replaces the playback pipeline. Late completions cannot advance it.
 /** @param {((value: import('./protocol').Playback) => void)=} progress */
 export function speakReply(text, config, status, done, progress, create = createAudio) {
-  const parts = segments(text, 220, config.mode, config.language)
+  const parts = readingParts(text, 220, config.mode || 'smart', config.language || 'zh-CN')
+  const segmenter = new Intl.Segmenter(config.language === 'auto' ? undefined : config.language, { granularity: 'sentence' })
+  const sentences = parts.map(part => sentencesOf(part.text, segmenter))
   let settings = { ...config, volume: volumeOf(config) }
   let online = settings.provider === 'edge' && !settings.offlineOnly
   let player, seekTimer, closed = false, paused = false, parked = false, index = 0, offset = 0
   let failures = 0
-  const durations = parts.map(part => estimate(part, settings.rate))
+  const durations = parts.map(part => estimate(part.text, settings.rate))
   let duration = durations.reduce((sum, value) => sum + value, 0)
   let before = 0
+  let cues = []
 
   function report() {
+    const part = parts[index]
+    const position = offset * durations[index]
+    const starts = sentences[index]
+    let phrase
+    if (cues.length && starts.length) {
+      phrase = starts[0]
+      for (const cue of cues) {
+        if (cue.time > position) break
+        phrase = starts.find(({ end }) => cue.index < end) ?? phrase
+      }
+    }
+    const preview = part.text
+    const range = phrase ? part.span(phrase.start, phrase.end) : preview.trim()
+      ? part.span(preview.length - preview.trimStart().length, preview.trimEnd().length) : undefined
     progress?.({ index, count: parts.length, elapsed: before + offset * durations[index], duration,
-      preview: parts[index], engine: online ? 'edge' : 'local', paused })
+      preview, phrase: phrase ? preview.slice(phrase.start, phrase.end) : undefined,
+      range, engine: online ? 'edge' : 'local', paused })
   }
   function stop() {
     if (closed) return
@@ -120,15 +204,19 @@ export function speakReply(text, config, status, done, progress, create = create
     clearTimeout(seekTimer)
     player?.close()
     if (!parts.length) return finish(10)
+    // A new player may use another voice or provider at the same segment.
+    // Discard timing points from the old audio before its first position update.
+    cues = []
     index = target
     offset = fraction
     before = durations.slice(0, index).reduce((sum, value) => sum + value, 0)
     if (parked) return report()
-    const audio = create((position, length) => {
+    const audio = create((position, length, timings) => {
       if (closed || player !== audio || length <= 0) return
       duration += length - durations[index]
       durations[index] = length
       offset = position / length
+      cues = timings ?? []
       report()
     })
     player = audio
@@ -171,7 +259,7 @@ export function speakReply(text, config, status, done, progress, create = create
     const current = () => !closed && player === audio
     // Attach the rejection handler when prefetch starts, before playback finishes.
     const prepare = (i, cfg) => Promise.resolve().then(() => {
-      if (current()) return audio.prepare(parts[i], cfg)
+      if (current()) return audio.prepare(parts[i].text, cfg)
     }).catch(() => null)
     let next
     while (current()) {
@@ -190,7 +278,7 @@ export function speakReply(text, config, status, done, progress, create = create
       }
       if (online) status('Edge 在线语音')
       else if (settings.provider === 'local' || settings.offlineOnly) status('Windows 本地语音')
-      const playing = audio.play(parts[index], file, settings, offset, paused)
+      const playing = audio.play(parts[index].text, file, settings, offset, paused)
       if (online && index + 1 < parts.length) next = { promise: prepare(index + 1, settings), config: settings }
       const code = await playing
       audio.release(file)
@@ -200,6 +288,7 @@ export function speakReply(text, config, status, done, progress, create = create
       failures = 0
       before += durations[index++]
       offset = 0
+      cues = []
       report()
     }
   }

@@ -16,7 +16,7 @@ using Rect = System.Windows.Rect;
 
 // Reads completed answers and explicit Ctrl selections without clicking Orca controls.
 // Set READALOUD_LOG to a file path to record what the helper sees and does.
-static class Reader {
+static partial class Reader {
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr mode);
@@ -107,27 +107,35 @@ static class Reader {
         }
         string ReadOnce() {
             try {
-                var doc = Ancestor(Body, e => e.Current.ControlType == ControlType.Document);
-                if(doc == null || CopyLabels(Copy.Current.Name) == null || Id(Raw.GetParent(Copy)) != Id(Body)) return "";
-                var pattern = (TextPattern)doc.GetCurrentPattern(TextPattern.Pattern);
-                var range = pattern.RangeFromChild(Body);
-                try {
-                    range.MoveEndpointByRange(TextPatternRangeEndpoint.End, pattern.RangeFromChild(Copy), TextPatternRangeEndpoint.Start);
-                } catch(InvalidOperationException) {
-                    // Fall back to the whole body below; the toolbar labels are trimmed.
-                }
-                string text = range.GetText(-1);
-                if(String.IsNullOrWhiteSpace(text)) text = TrimToolbar(pattern.RangeFromChild(Body).GetText(-1));
-                return text.Trim();
+                string text;
+                TextRange(out text);
+                return text;
             } catch(Exception) {
                 return "";
             }
+        }
+        public TextPatternRange TextRange(out string text) {
+            text = "";
+            var doc = Ancestor(Body, e => e.Current.ControlType == ControlType.Document);
+            if(doc == null || CopyLabels(Copy.Current.Name) == null || Id(Raw.GetParent(Copy)) != Id(Body)) return null;
+            var pattern = (TextPattern)doc.GetCurrentPattern(TextPattern.Pattern);
+            var range = pattern.RangeFromChild(Body);
+            try {
+                range.MoveEndpointByRange(TextPatternRangeEndpoint.End, pattern.RangeFromChild(Copy), TextPatternRangeEndpoint.Start);
+                text = range.GetText(-1).Trim();
+            } catch(InvalidOperationException) { }
+            if(text.Length == 0) {
+                range = pattern.RangeFromChild(Body);
+                text = TrimToolbar(range.GetText(-1)).Trim();
+            }
+            return range;
         }
     }
     static readonly HashSet<string> Toolbar = new HashSet<string>(Languages.SelectMany(l =>
         new[] { l.Copy, l.Reply, l.Fork, l.Read, l.StopReading })) { "Branch from this reply" };
     static string TrimToolbar(string text) {
-        var lines = text.Replace("\r", "").Split('\n').ToList();
+        // Keep the original CRLF offsets for the UI Automation range.
+        var lines = text.Split('\n').ToList();
         while(lines.Count > 0 && (String.IsNullOrWhiteSpace(lines[lines.Count - 1]) || Toolbar.Contains(lines[lines.Count - 1].Trim()))) {
             lines.RemoveAt(lines.Count - 1);
         }
@@ -141,6 +149,8 @@ static class Reader {
         public Rect Clip;
         public List<Answer> Answers = new List<Answer>();
         public Answer Latest;
+        public Mark Highlight;
+        public Rectangle[] Lines;
     }
     static Rectangle Position(UI copy, Rect clip) {
         Rect r = copy.Current.BoundingRectangle;
@@ -366,6 +376,7 @@ static class Reader {
                         } catch(Exception) { }
                     }
                     answerId = id;
+                    selected = new SelectionAnchor { Chat = snap.Chat, Range = range.Clone() };
                     return text.Trim();
                 }
             }
@@ -413,7 +424,7 @@ static class Reader {
                             }
                             if(text.Length > 0) {
                                 Log("select " + id + " chars=" + text.Length);
-                                Send("SELECT " + id + " " + Convert.ToBase64String(Encoding.UTF8.GetBytes(text)));
+                                Send("SELECT " + id + " " + Convert.ToBase64String(Encoding.UTF8.GetBytes(text)) + " " + selected.Key);
                             } else {
                                 Log("select empty");
                             }
@@ -439,6 +450,10 @@ static class Reader {
         string line;
         while((line = Console.ReadLine()) != null) {
             if(line.StartsWith("PLAY ")) playing = line.Substring(5);
+            if(line.StartsWith("MARK ")) {
+                mark = Mark.Parse(line);
+                markChanged.Set();
+            }
             if(line.StartsWith("READ ")) Interlocked.Exchange(ref request, line.Substring(5));
             if(line == "AUTO 1" || line == "AUTO 0") automatic = line == "AUTO 1";
             if(line.StartsWith("SELECT ")) selection = line == "SELECT 1";
@@ -468,6 +483,11 @@ static class Reader {
         while(running) {
             try {
                 var s = scan();
+                var highlight = mark;
+                if (highlight != null) {
+                    var active = GetForegroundWindow();
+                    if (active == host || Ours(active)) LocateHighlight(s, highlight);
+                }
                 current = s;
                 missed = 0;
                 string state = (s.Chat.Length == 0 ? "-" : s.Chat) + " " + (s.Busy ? "busy" : "idle") + " " +
@@ -508,7 +528,7 @@ static class Reader {
             if (host == IntPtr.Zero) continue;
             var fg = GetForegroundWindow();
             bool visible = current != null && current.Chat.Length > 0 && (fg == host || Ours(fg));
-            Thread.Sleep(visible ? 175 : IsIconic(host) ? 1000 : 450);
+            markChanged.WaitOne(visible ? 175 : IsIconic(host) ? 1000 : 450);
         }
     }
     static string request;
@@ -525,7 +545,10 @@ static class Reader {
             Log("foreground=" + foreground + " host=" + host + " rows=" + (s == null ? -1 : s.Answers.Count));
         }
         // Our own speaker may hold the foreground for a moment while it is clicked.
-        if (running && s != null && (foreground == host || Ours(foreground)) && !IsIconic(host)) {
+        bool visible = running && s != null && (foreground == host || Ours(foreground)) && !IsIconic(host);
+        var target = visible && s.Highlight == mark ? s.Highlight : null;
+        DrawHighlight(target == null ? null : s.Lines, target == null ? Color.Empty : target.Tint);
+        if (visible) {
             foreach(var row in s.Answers) {
                 Speaker existing;
                 buttons.TryGetValue(row.Key, out existing);
@@ -572,6 +595,7 @@ static class Reader {
         SetProcessDpiAwarenessContext(new IntPtr(-4));
         Console.OutputEncoding = new UTF8Encoding(false);
         if(args.Length > 0 && args[0] == "--check-protocol") {
+            if (!CheckHighlight()) return 1;
             foreach (var labels in Languages) {
                 if (CopyLabels(labels.Copy) != labels || !labels.IsFork(labels.Fork) || labels.IsFork(labels.Reply)) return 1;
                 if (TrimToolbar("sample\n" + labels.Copy + "\n" + labels.Reply + "\n" + labels.Fork) != "sample") return 1;
@@ -627,6 +651,7 @@ static class Reader {
         };
         timer.Start();
         Application.Run();
+        if (overlay != null) overlay.Dispose();
         return 0;
     }
 }

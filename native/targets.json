@@ -1,6 +1,6 @@
 {
   "ReplyButtons": {
-    "sources": ["ReplyButtons.cs"],
+    "sources": ["ReplyButtons.cs", "Highlight.cs"],
     "references": ["WPF/UIAutomationClient.dll", "WPF/UIAutomationTypes.dll", "WPF/WindowsBase.dll", "System.Windows.Forms.dll", "System.Drawing.dll"]
   },
   "AudioGain": {

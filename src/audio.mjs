@@ -30,6 +30,7 @@ function channel(command, args, onPosition = () => {}) {
   const child = spawn(command, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] })
   const lines = createInterface({ input: child.stdout })
   let pending, timer, closed = false, paused = false, started = false
+  let cues = []
   function complete(code) {
     clearTimeout(timer)
     const resolve = pending
@@ -52,10 +53,12 @@ function channel(command, args, onPosition = () => {}) {
   lines.on('line', line => {
     if (closed || !pending) return
     const [kind, a, b] = line.split(' ')
-    if (kind === 'POS') {
+    if (kind === 'CUE') {
+      cues.push({ time: Number(a) / 1000, index: Number(b) })
+    } else if (kind === 'POS') {
       started = true
       arm()
-      onPosition(Number(a) / 1000, Number(b) / 1000)
+      onPosition(Number(a) / 1000, Number(b) / 1000, cues)
     } else if (kind === 'END') complete(Number(a))
   })
   child.on('error', close)
@@ -63,13 +66,15 @@ function channel(command, args, onPosition = () => {}) {
   child.on('close', () => { closed = true; complete(2) })
   return {
     send, close,
+    get cues() { return cues },
     pause(value) {
       paused = value
       send('PAUSE ' + Number(value))
       arm()
     },
-    request(line) {
+    request(line, timings = []) {
       if (closed || pending) return Promise.resolve(2)
+      cues = timings
       return new Promise(resolve => {
         pending = resolve
         started = false
@@ -82,6 +87,7 @@ function channel(command, args, onPosition = () => {}) {
 
 export function createAudio(onPosition) {
   let edge, player, dir, closed = false, serial = 0
+  const timings = new Map()
   async function connect() {
     const commands = new Set([workingPython, ...candidates()])
     for (const command of commands) {
@@ -105,7 +111,9 @@ export function createAudio(onPosition) {
       if (!dir) dir = mkdtempSync(join(tmpdir(), 'orca-speech-'))
       const path = join(dir, ++serial + '.mp3')
       const code = await edge.request(JSON.stringify({ text, path, voice: config.voice, rate: config.rate }))
-      return code === 0 && !closed ? path : null
+      if (code !== 0 || closed) return null
+      timings.set(path, edge.cues)
+      return path
     },
     play(text, file, config, fraction, paused) {
       if (closed) return Promise.resolve(2)
@@ -117,12 +125,13 @@ export function createAudio(onPosition) {
       const offset = Math.min(9999, Math.round(fraction * 10000))
       const fields = [file ? 'FILE' : 'LOCAL', offset, rate, encoded]
       if (!file) fields.push(config.language || 'zh-CN')
-      return player.request(fields.join(' '))
+      return player.request(fields.join(' '), timings.get(file))
     },
     pause(value) { player?.pause(value) },
     seek(fraction) { player?.send('SEEK ' + Math.round(fraction * 10000)) },
     volume(value) { player?.send('VOL ' + value) },
     release(path) {
+      timings.delete(path)
       if (path) rm(path, { force: true }, () => {})
     },
     close() {

@@ -1,6 +1,6 @@
 # Orca 朗读插件 · Read Aloud for Windows
 
-一边看代码，一边听 Orca 读出 AI 的解释。回复生成完就能自动朗读，遇到大段代码会默认跳过。只想听其中几句？按住 **Ctrl** 在聊天里拖选，松开鼠标就能听。切换项目时朗读会暂停，回来后从刚才的位置接着读。
+一边看代码，一边听 Orca 读出 AI 的解释。回复生成完就能自动朗读，遇到大段代码会默认跳过。只想听其中几句？按住 **Ctrl** 在聊天里拖选，松开鼠标就能听。朗读时当前句子会在聊天区域框出，方便跟上位置。切换项目时朗读会暂停，回来后从刚才的位置接着读。
 
 **Read Aloud** is a text-to-speech (TTS) plugin for Orca on Windows. Listen to AI replies with Edge TTS or offline Windows voices, skip code blocks, and resume where you left off in each workspace.
 
@@ -67,6 +67,7 @@ orca plugin install s486tt-ship-it/orca-read-aloud
 | 上一条回复 | 按 **Ctrl + Alt + R**，或点状态栏「朗读」。再次按下会停止播放或取消获取 |
 | 某一条旧回复 | 保持 Orca 在前台，滚动到这条回复，点击时间旁的小喇叭。再点一次停止 |
 | 选中的几句话 | 按住 **Ctrl**，在聊天区用鼠标左键拖选，松开即读。可在「高级设置」独立关闭 |
+| 当前朗读位置 | 「朗读追踪」默认开启。播放时在原对话中框出当前句，换句时若目标在屏幕外，会尝试滚动到该句。可随时关掉或修改「框选颜色」 |
 | 剪贴板里的长文 | 展开「自定义文字」，输入文字或点「一键粘贴」，再点「朗读文字」。粘贴会覆盖输入框里的草稿 |
 
 ### 只听解释，还是连代码一起读？
@@ -113,6 +114,12 @@ Windows 本地合成使用 System.Speech。请安装它能识别的对应语音�
 
 先点「试听音色」确认语音可用。再把 Orca 切到前台，让目标回复和工具栏滚动到可见区域。选区朗读需从聊天区内开始拖选。Orca 的界面结构、虚拟列表和很快结束的回复都可能影响自动检测，可用快捷键重试。
 
+**如何修改对话中的框选？**
+
+在「朗读」面板或 Orca 的插件设置中调整「朗读追踪」和「框选颜色」。蓝、绿、黄、橙、紫、红六种颜色可随时切换，暂停时也能改色。关掉追踪会清除框并停止自动滚动，保留语音播放和 Ctrl 选读。
+
+追踪适用于前台聊天中的回复和 Ctrl 选区。缺少句子时间点时会框出当前朗读段。暂停时保留当前位置，停止后清除。切到其他窗口或 Orca 暂时未载入目标文字时会隐藏框。自定义文字和试听音色没有对应的聊天原文。
+
 <details>
 <summary>查看本机诊断信息</summary>
 
@@ -144,6 +151,7 @@ After installation, check your voice settings and try playback.
 
 1. Open **朗读** in the sidebar. **Auto-read replies** and **Edge TTS** are on by default. Edge sends the text to Microsoft and requires Python 3 with `edge-tts`. For local synthesis, install a matching Windows voice and turn on **Offline only** before starting a chat.
 2. Pick a **Reading language** and click **Preview voice**. Press **Ctrl + Alt + R** to read the last reply or stop. Hold **Ctrl** and drag across chat text to read just the selection.
+3. **Follow reading** highlights the spoken sentence in the original chat and scrolls to it when needed. It is on by default. Pick one of six colors under **Highlight color** or turn tracking off without interrupting playback.
 
 The panel and voice can use different languages. Pick from 63 Edge voices across 29 locales, including Mandarin, Cantonese, English and Japanese. Switching workspaces pauses playback. Returning resumes it unless you paused manually.
 
@@ -161,6 +169,8 @@ node native/check.mjs
 ~~~
 
 手动构建可用 `./native/build.ps1 -OutputDir .orca/build`。运行时编译和手动构建共用 `native/targets.json`。运行时按源码和编译参数缓存到 `%LOCALAPPDATA%\OrcaReadAloud\native`，发布标签仅包含源码、文档及图片。
+
+开发时可运行 `node native/check-chat.mjs`，在屏幕外的 WebView2 样例对话中验证原文框选、滚动和窗口位置。此项测试使用 PowerToys 目录中的 WebView2 组件，或通过 `READALOUD_WEBVIEW2` 指定含 .NET Framework 版 `Microsoft.Web.WebView2.Core.dll` 和 x64 `WebView2Loader.dll` 的目录。使用插件无需安装 PowerToys。
 
 本地 Git 开发目录可用 `orca plugin dev load .` 加载，改动后可用 `orca plugin dev reload .` 重载。Orca 1.4.322 从清单读取固定的设置页文案，随附清单使用简体中文。开发版的「高级设置 → 插件设置页跟随 Orca 语言」默认关闭。开启后，插件等所有工作区朗读结束再更新本地 `orca-plugin.json` 并重载。关闭后保留上次生成的清单语言。
 

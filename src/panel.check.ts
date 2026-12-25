@@ -10,6 +10,7 @@ const playing: State = {
 export default defineCheck({
   fresh: { requests: { 'speech.get': () => ({ ...initial, connection: '已连接当前聊天' }) } },
   playing: { requests: { 'speech.get': () => playing } },
+  trackingOff: { requests: { 'speech.get': () => ({ ...playing, config: { ...playing.config, tracking: false } }) } },
   english: { requests: { 'speech.get': () => ({ ...playing, orcaLocale: 'en-GB',
     playback: { ...playing.playback!, preview: 'A short example of reading aloud in English.' } }) } },
   japanese: { requests: { 'speech.get': () => ({ ...initial, orcaLocale: 'ja',

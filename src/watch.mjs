@@ -54,6 +54,7 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
   const binary = nativeTools().helper
   let child, retry, closed = false, lastChat, failures = 0
   let pendingLatest, sequence = 0, selection = true, playing = ''
+  let mark = ''
   let turn, requestedAuto, manualKey, latestKey
   function settleLatest(text = null) {
     if (!pendingLatest) return
@@ -84,6 +85,7 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
     send('AUTO ' + Number(enabled))
     send('SELECT ' + Number(selection))
     send('PLAY ' + playing)
+    if (mark) send(mark)
     lines.on('line', line => {
       if (closed) return
       const [event, id, status, key] = line.split(' ')
@@ -121,7 +123,10 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
         if (!text.trim()) return
         if (!auto) manualKey = id
         requestedAuto = undefined
-        onReply(id === '-' ? '' : id, text, auto)
+        const replyId = id === '-' ? '' : id
+        // The selected text starts at its own origin, not at the start of the reply.
+        if (event === 'SELECT') onReply(replyId, text, false, key || '')
+        else onReply(replyId, text, auto)
       }
     })
     child.on('close', () => {
@@ -134,6 +139,13 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
   launch()
   return {
     playing(id) { playing = id || ''; send('PLAY ' + playing) },
+    highlight(source, range, color = '') {
+      const tint = /^#[0-9a-f]{6}$/i.test(color) ? ' ' + color : ''
+      const next = source && range ? 'MARK ' + source + ' ' + range.start + ' ' + range.end + tint : ''
+      if (mark === next) return
+      mark = next
+      send(mark || 'MARK -')
+    },
     setSelection(value) {
       if (selection === value) return
       selection = value

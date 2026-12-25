@@ -165,13 +165,22 @@ static class Player {
     static int Segment(string[] fields, ref SpeechSynthesizer synth, ref string language) {
         int start = Int32.Parse(fields[1]);
         string value = Encoding.UTF8.GetString(Convert.FromBase64String(fields[3]));
-        uint rate = 24000, channels = 1;
+        const uint localRate = 24000;
+        uint rate = localRate, channels = 1;
         byte[] pcm;
         if (fields[0] == "FILE") {
             pcm = AudioGain.Decode(value, 1, out channels, out rate);
         } else {
             string locale = fields.Length > 4 ? fields[4] : "zh-CN";
-            if (synth == null) synth = new SpeechSynthesizer();
+            if (synth == null) {
+                synth = new SpeechSynthesizer();
+                // Framework System.Speech converts byte offsets to AudioPosition
+                // at 16 kHz even when SetOutputToAudioStream requests 24 kHz PCM.
+                synth.SpeakProgress += delegate(object sender, SpeakProgressEventArgs progress) {
+                    long ms = (long)(progress.AudioPosition.TotalMilliseconds * 16000 / localRate);
+                    Console.WriteLine("CUE {0} {1}", ms, progress.CharacterPosition);
+                };
+            }
             if (language != locale) {
                 if (!SelectVoice(synth, locale)) return 12;
                 language = locale;

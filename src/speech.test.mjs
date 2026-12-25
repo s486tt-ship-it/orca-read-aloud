@@ -76,6 +76,24 @@ test('source lines share a segment without losing operators, indentation or sent
   for (const mode of ['full', 'smart', 'code']) assert.deepEqual(segments(sample, 220, mode), [sample])
 })
 
+test('playback ranges follow the spoken sentence back to the original reply', async () => {
+  const updates = []
+  const create = onPosition => ({
+    play(_text, _file, _cfg, _offset) {
+      onPosition(6, 20, [{ time: 0, index: 0 }, { time: 5, index: 6 }])
+      return Promise.resolve(0)
+    },
+    release() {}, close() {}
+  })
+  const text = '# 标题\n\n这是 **重点**。下一句。'
+  const result = await new Promise(done => speakReply(text, { ...edge, provider: 'local' }, () => {}, done, value => updates.push(value), create))
+  assert.equal(result, 0)
+  const current = updates.find(value => value.phrase === '下一句。')
+  assert.ok(current)
+  assert.equal(text.slice(current.range.start, current.range.end), '下一句。')
+  assert.deepEqual(current.range, { start: 16, end: 20 })
+})
+
 const edge = { volume: 100, provider: 'edge', voice: 'test', rate: 0 }
 test('changing language discards late synthesis and keeps the current level on fallback', async () => {
   const played = []

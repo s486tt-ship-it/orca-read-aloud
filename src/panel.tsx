@@ -3,7 +3,7 @@ import {
   set, Slider, Spinner, Stack, Switch, Text, Textarea, type PanelContext
 } from 'orca'
 import { initial, type Control, type State } from './protocol'
-import { ARRIVALS, MODES, RATES } from './settings'
+import { ARRIVALS, MODES, RATES, TRACKING_COLORS } from './settings'
 import { interfaceLanguages, languageLabel, languages, resolveLanguage, speechOptions, voiceLabel } from './languages'
 import { interfaceLocale, translator } from './messages'
 import { VOLUME_MAX, VOLUME_MIN, VOLUME_STEP } from './volume.mjs'
@@ -177,6 +177,14 @@ export default function Panel() {
       <Stack gap="xs">
         <Switch label={t('朗读回复')} checked={config.autoRead} disabled={settingsError} onChange={autoRead => void configure({ autoRead })} />
         <Text muted size="xs">{t(connection)} · Ctrl+Alt+R</Text>
+        <Switch label={t('朗读追踪')} checked={config.tracking} disabled={settingsError}
+          onChange={tracking => void configure({ tracking })} />
+        {config.tracking && <Stack gap="xs">
+          <Text muted size="xs">{t('在对话中框出当前句，必要时自动滚动。')}</Text>
+          <Select label={t('框选颜色')} value={config.trackingColor} disabled={settingsError}
+            options={TRACKING_COLORS.map(({ value, label, swatch }) => ({ value, label: swatch + ' ' + t(label) }))}
+            onChange={trackingColor => void configure({ trackingColor })} />
+        </Stack>}
         <Switch label={t('仅允许离线朗读')} checked={config.offlineOnly} disabled={offlinePending || (settingsError && config.offlineOnly)}
           onChange={offlineOnly => void configure({ offlineOnly })} />
         {offlineError ? <Row justify="between" wrap>

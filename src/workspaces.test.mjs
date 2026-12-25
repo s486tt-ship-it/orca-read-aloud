@@ -62,6 +62,61 @@ async function fixture(config = {}, save) {
     preparations: () => preparations, get: () => worker.request('speech.get') }
 }
 
+test('live chat tracking changes color and follows the current range without restarting audio', async () => {
+  const t = await fixture({}, async () => {})
+  const marks = () => t.commands.filter(line => line.startsWith('MARK '))
+  t.emit('MANUAL row ' + Buffer.from('第一句。第二句。').toString('base64'))
+  await flush()
+  const audio = t.players[0]
+  const cues = [{ time: 0, index: 0 }, { time: 10, index: 4 }]
+  audio.position(2, 20, cues)
+  assert.equal(marks().at(-1), 'MARK row 0 4 #348BFF')
+  await t.worker.request('speech.configure', { trackingColor: '#20B779' })
+  assert.equal(marks().at(-1), 'MARK row 0 4 #20B779')
+  await t.worker.request('speech.configure', { tracking: false })
+  assert.equal(marks().at(-1), 'MARK -')
+  const count = marks().length
+  audio.position(12, 20, cues)
+  await t.worker.request('speech.control', { action: 'pause' })
+  await t.worker.request('speech.configure', { trackingColor: '#F04D5A' })
+  assert.equal(marks().length, count)
+  await t.worker.request('speech.configure', { tracking: true })
+  assert.equal(marks().at(-1), 'MARK row 4 8 #F04D5A')
+  assert.equal((await t.get()).playback.paused, true)
+  assert.equal(t.players.length, 1)
+  assert.equal(audio.closed, false)
+  await t.worker.request('speech.stop')
+  assert.equal(marks().at(-1), 'MARK -')
+  await t.worker.deactivate()
+})
+
+test('tracking is scoped to the reply or Ctrl selection and stays off for custom text', async () => {
+  const t = await fixture({ tracking: false }, async () => {})
+  const marks = () => t.commands.filter(line => line.startsWith('MARK '))
+  t.emit('SELECT row ' + t.sample + ' @anchor')
+  await flush()
+  assert.equal(marks().length, 0)
+  assert.equal(t.players.length, 1)
+  await t.worker.request('speech.configure', { tracking: true })
+  assert.deepEqual(marks(), ['MARK @anchor 0 4 #348BFF'])
+  t.players[0].finish(0)
+  await flush()
+  assert.equal(marks().at(-1), 'MARK -')
+  const latest = t.worker.request('speech.start', { source: 'latest' })
+  await flush()
+  t.emit('LATEST 1 ' + t.sample + ' latest-row')
+  await latest
+  await flush()
+  assert.equal(marks().at(-1), 'MARK latest-row 0 4 #348BFF')
+  await t.worker.request('speech.stop')
+  const count = marks().length
+  await t.worker.request('speech.start', { source: 'text', text: '自定义文字' })
+  await flush()
+  assert.equal(marks().length, count)
+  assert.equal(marks().at(-1), 'MARK -')
+  await t.worker.deactivate()
+})
+
 test('chat locale drives auto-read without opening a panel and live language changes retain paused position', async () => {
   const t = await fixture({ provider: 'edge' })
   t.emit('SCAN a idle old n=1 locale=ja')
@@ -101,6 +156,7 @@ test('workspace switch preserves exact position and queue despite missing scans 
   t.emit('SCAN chat-2 idle history')
   await t.switchTo('B')
   assert.equal(t.players[0].paused, true)
+  assert.equal(t.commands.filter(line => line.startsWith('MARK ')).at(-1), 'MARK -')
   assert.equal((await t.get()).playback, null)
   assert.equal((await t.get()).queued, 0)
   assert.equal((await t.get()).suspended, 1)
@@ -113,10 +169,12 @@ test('workspace switch preserves exact position and queue despite missing scans 
   assert.equal(t.players.length, 1)
   assert.equal(t.players[0].paused, false)
   assert.equal((await t.get()).playback.elapsed, 8)
+  assert.equal(t.commands.filter(line => line.startsWith('MARK ')).at(-1), 'MARK one 0 4 #348BFF')
   assert.equal((await t.get()).queued, 1)
   t.players[0].finish(0)
   await flush()
-  assert.equal(t.commands.at(-1), 'PLAY two')
+  assert.ok(t.commands.includes('PLAY two'))
+  assert.ok(t.commands.some(line => line.startsWith('MARK two ')))
   assert.deepEqual(t.worker.refusals, [])
   await t.worker.deactivate()
   assert.ok(t.players.every(player => player.closed))

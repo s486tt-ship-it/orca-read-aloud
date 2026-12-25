@@ -54,6 +54,29 @@ async function checkLocalLanguages() {
   }
 }
 
+async function checkSentenceProgress(provider, language) {
+  const [first, second, voice] = language === 'zh-CN'
+    ? ['这是第一句。', '接下来朗读第二句。', 'zh-CN-XiaoxiaoNeural']
+    : ['Here is the first sentence. ', 'This is the next one.', 'en-US-JennyNeural']
+  const config = { provider, language, voice, rate: 0, volume: 0, mode: 'smart' }
+  const seen = new Set()
+  let complete
+  const session = speakReply(first + second, config, () => {}, code => { complete = code }, value => {
+    if (value.elapsed > 0 && value.engine === provider && value.range) {
+      seen.add(value.range.start + '-' + value.range.end)
+    }
+  })
+  try {
+    await until(() => complete != null, 30000, 'sentence progress')
+    assert.equal(complete, 0)
+    assert.ok(seen.has('0-' + first.trimEnd().length), 'Missing first sentence boundary')
+    assert.ok(seen.has(first.length + '-' + (first.length + second.length)), 'Missing second sentence boundary')
+    console.log('PASS ', provider, language, 'two sentence ranges in one audio segment')
+  } finally {
+    session()
+  }
+}
+
 async function exercise(provider, language = 'zh-CN') {
   let current, completion
   const changes = []
@@ -133,9 +156,11 @@ async function checkWorkspaceResume() {
 
 try {
   await checkLocalLanguages()
+  await checkSentenceProgress('local', localLanguage)
   await exercise('local', localLanguage)
   await checkWorkspaceResume()
   if (process.argv.includes('--edge')) {
+    await checkSentenceProgress('edge', 'zh-CN')
     await exercise('edge')
     await exercise('edge', 'en-US')
   }

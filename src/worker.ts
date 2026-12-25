@@ -25,6 +25,7 @@ type Monitor = {
   latest(): Promise<string | null>
   latestKey?(): string | undefined
   playing(id?: string): void
+  highlight?(source?: string, range?: Playback['range'], color?: string): void
   setAuto(enabled: boolean): void
   setSelection?(value: boolean): void
   cancelLatest?(): void
@@ -32,7 +33,7 @@ type Monitor = {
   resetWorkspace?(): void
 }
 type Connect = (
-  reply: (id: string, text: string, auto: boolean) => void,
+  reply: (id: string, text: string, auto: boolean, source?: string) => void,
   change: (message: string, locale?: string) => void,
   stop: (id?: string) => void,
   enabled: boolean,
@@ -54,7 +55,7 @@ export function register(
   preferences: Preferences = {}
 ) {
   type Entry = { id: string; text: string }
-  type Job = { cancel: Session; id?: string; auto: boolean; manualPause: boolean; playback: Playback | null }
+  type Job = { cancel: Session; id?: string; source?: string; auto: boolean; manualPause: boolean; playback: Playback | null }
   type Reader = { job?: Job; queue: Entry[] }
   let voices = { ...preferences.voices }
   if (start !== safeConfig) rememberVoice(voices, start.voice)
@@ -113,8 +114,13 @@ export function register(
       tooltip: t(paused && message !== '播放中断，请点继续' ? '已暂停' : message) + ' · ' + t(playing ? '停止' : '朗读上一条回复') + ' (Ctrl+Alt+R)'
     }).catch(() => orca.log('无法更新朗读状态栏'))
   }
+  function syncHighlight() {
+    const job = config.tracking ? focus.job : undefined
+    monitor?.highlight?.(job?.source, job?.playback?.range, config.trackingColor)
+  }
   function report(message: string) {
     monitor?.playing(focus.job?.id)
+    syncHighlight()
     bar(message, !!focus.job)
     return update({ fetching: false, message })
   }
@@ -144,13 +150,13 @@ export function register(
   function parkOthers() {
     for (const reader of background.values()) reader.job?.cancel.park?.()
   }
-  function begin(text: string, id?: string, auto = false): State {
+  function begin(text: string, id?: string, auto = false, source = id): State {
     if (focus.job || disposed) return state
     if (!text.trim()) return report(results[10])
     // Preserve the paused session but release its devices if another workspace actually plays.
     parkOthers()
     const owner = focus
-    const job: Job = { cancel: () => {}, id, auto, manualPause: false, playback: null }
+    const job: Job = { cancel: () => {}, id, source, auto, manualPause: false, playback: null }
     owner.job = job
     report(auto ? '自动朗读中' : '正在朗读')
     job.cancel = speak(text, playbackConfig(),
@@ -172,12 +178,13 @@ export function register(
         const changed = job.playback?.paused !== playback.paused
         job.playback = playback
         if (focus !== owner) return
+        syncHighlight()
         if (changed) bar(state.message, true)
         update({})
       })
     return state
   }
-  function reply(id: string, text: string, auto: boolean) {
+  function reply(id: string, text: string, auto: boolean, source?: string) {
     if (disposed || !text.trim()) return
     const { job, queue } = focus
     if (auto) {
@@ -190,7 +197,7 @@ export function register(
       if (job && !(config.arrival === 'replace' && job.auto && !job.manualPause)) return
     }
     if (job || state.fetching) stop()
-    begin(text, id, auto)
+    begin(text, id, auto, source)
   }
   async function readLatest() {
     if (focus.job || state.fetching) return state
@@ -331,6 +338,7 @@ export function register(
     if (!config.autoRead || config.arrival !== 'queue') clearQueue()
     if (!config.autoRead && focus.job?.auto) return stop()
     focus.job?.cancel.configure?.(playback)
+    syncHighlight()
     return update({})
   }
   // Keep persisted settings separate from an offline request waiting for a host write.

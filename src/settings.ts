@@ -14,6 +14,8 @@ export type Config = {
   mode: 'smart' | 'body' | 'code' | 'full'
   arrival: 'skip' | 'queue' | 'replace'
   selection: boolean
+  tracking: boolean
+  trackingColor: string
   offlineOnly: boolean
 }
 
@@ -30,6 +32,14 @@ export const ARRIVALS = [
 ] as const
 
 export const RATES = [-20, -10, 0, 10, 20, 30]
+export const TRACKING_COLORS = [
+  { value: '#348BFF', label: '蓝色', swatch: '🟦' },
+  { value: '#20B779', label: '绿色', swatch: '🟩' },
+  { value: '#F6C327', label: '黄色', swatch: '🟨' },
+  { value: '#FF862E', label: '橙色', swatch: '🟧' },
+  { value: '#AB75FF', label: '紫色', swatch: '🟪' },
+  { value: '#F04D5A', label: '红色', swatch: '🟥' }
+] as const
 
 function languageSetting(value: unknown, supported: typeof languages, fallback: string) {
   if (value === 'auto') return value
@@ -47,10 +57,12 @@ export const defaults: Config = {
   mode: 'smart',
   arrival: 'skip',
   selection: true,
+  tracking: true,
+  trackingColor: TRACKING_COLORS[0].value,
   offlineOnly: false
 }
 
-export const safeConfig: Config = { ...defaults, provider: 'local', autoRead: false, offlineOnly: true, selection: false }
+export const safeConfig: Config = { ...defaults, provider: 'local', autoRead: false, offlineOnly: true, selection: false, tracking: false }
 
 export const voiceStorageKey = 'voicesByLanguage'
 export type VoicePreferences = Record<string, string>
@@ -90,6 +102,8 @@ export function normalize(stored: Record<string, unknown>, base = defaults): Con
     mode: MODES.find(m => m.value === stored.mode)?.value ?? base.mode,
     arrival: ARRIVALS.find(a => a.value === stored.arrival)?.value ?? base.arrival,
     selection: typeof stored.selection === 'boolean' ? stored.selection : base.selection,
+    tracking: typeof stored.tracking === 'boolean' ? stored.tracking : base.tracking,
+    trackingColor: TRACKING_COLORS.find(item => item.value === stored.trackingColor)?.value ?? base.trackingColor,
     offlineOnly: typeof stored.offlineOnly === 'boolean' ? stored.offlineOnly : base.offlineOnly
   }
 }

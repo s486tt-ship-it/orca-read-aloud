@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "read-aloud",
   "name": "朗读",
-  "version": "3.9.1",
+  "version": "3.10.0",
   "description": "在 Windows 上自动朗读 Orca 的 AI 回复或选中文字。支持 Edge 在线语音、Windows 离线文字转语音和跨工作区续播。",
   "repository": "https://github.com/s486tt-ship-it/orca-read-aloud",
   "license": "MIT",
@@ -148,6 +148,21 @@
         "title": "仅允许离线朗读",
         "type": "boolean",
         "default": false
+      },
+      {
+        "key": "tracking",
+        "title": "朗读追踪",
+        "description": "在对话中框出当前句，必要时自动滚动。",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "trackingColor",
+        "title": "框选颜色",
+        "type": "string",
+        "enum": ["#348BFF", "#20B779", "#F6C327", "#FF862E", "#AB75FF", "#F04D5A"],
+        "enumLabels": ["蓝色", "绿色", "黄色", "橙色", "紫色", "红色"],
+        "default": "#348BFF"
       },
       {
         "key": "selection",

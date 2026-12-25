@@ -88,3 +88,23 @@ test('reports project changes without sending a stop command', () => {
   assert.deepEqual(changes, [['project-a', 'project-b'], ['project-b', 'project-a']])
   monitor.close()
 })
+
+test('sends the current text range to the native highlighter and clears it', () => {
+  const { monitor, sent } = fixture()
+  monitor.highlight('reply-1', { start: 4, end: 9 })
+  monitor.highlight('reply-1', { start: 4, end: 9 })
+  monitor.highlight()
+  monitor.highlight()
+  assert.deepEqual(sent.filter(line => line.startsWith('MARK ')), [
+    'MARK reply-1 4 9', 'MARK -'
+  ])
+  monitor.close()
+})
+
+test('keeps the native selection anchor separate from the reply id', () => {
+  const { monitor, replies, emit } = fixture()
+  const sample = Buffer.from('选中的句子').toString('base64')
+  emit('SELECT reply-7 ' + sample + ' @selection-1')
+  assert.deepEqual(replies, [['reply-7', '选中的句子', false, '@selection-1']])
+  monitor.close()
+})

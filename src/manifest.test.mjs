@@ -6,8 +6,20 @@ import { pathToFileURL } from 'node:url'
 import { interfaceLanguages } from './languages.ts'
 import { developmentSync, localizeManifest } from './manifest.mjs'
 import { translator } from './messages.ts'
+import { defaults, TRACKING_COLORS } from './settings.ts'
 
 const manifest = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8'))
+
+test('Orca and the panel share tracking defaults and all six color choices', () => {
+  const { settings } = localizeManifest(manifest, 'zh-CN').contributes
+  const picker = settings.find(item => item.key === 'trackingColor')
+  assert.equal(settings.find(item => item.key === 'tracking').default, true)
+  assert.equal(defaults.tracking, true)
+  assert.equal(picker.default, defaults.trackingColor)
+  assert.deepEqual(picker.enum, TRACKING_COLORS.map(item => item.value))
+  assert.deepEqual(picker.enumLabels, TRACKING_COLORS.map(item => item.label))
+  assert.equal(new Set(picker.enum).size, 6)
+})
 
 test('all 11 settings translations are reversible and preserve commands, permissions and setting values', () => {
   const chinese = localizeManifest(manifest, 'zh')

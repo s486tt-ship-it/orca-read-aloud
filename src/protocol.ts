@@ -8,6 +8,8 @@ export type Playback = {
   duration: number
   paused: boolean
   preview: string
+  phrase?: string
+  range?: { start: number; end: number }
   engine: Config['provider']
 }
 export type State = {

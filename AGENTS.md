@@ -9,6 +9,7 @@
 - 类型检查用 npm.cmd exec --package typescript@5.9.3 -- tsc --noEmit。
 - 依次运行 orca plugin validate .、orca plugin test . 和 orca plugin check .。
 - 原生静音验收用 node native/check.mjs。加 --edge 会将固定样例发往微软，验证在线合成。
+- 聊天框选验收用 node native/check-chat.mjs。它在屏幕外创建 WebView2 样例对话，只检查样例的 UI Automation 范围和高亮窗口。测试依赖默认从 PowerToys 目录读取，也可用 READALOUD_WEBVIEW2 指向含 Microsoft.Web.WebView2.Core.dll 和 x64 WebView2Loader.dll 的目录。
 - 用 orca plugin shot . --scenario playing --width 320 --theme dark 检查独立面板。只用样例数据，桌面截图需用户同意。
 
 记录实际验收范围。修改后更新三份文档并检查 git diff --check。仅在获授权且验证通过后本地提交。
