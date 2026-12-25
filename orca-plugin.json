@@ -2,13 +2,17 @@
   "manifestVersion": 2,
   "id": "read-aloud",
   "name": "中文朗读",
-  "version": "3.6.3",
+  "version": "3.7.0",
   "description": "自动朗读聊天回复，支持 Edge 晓晓等自然音色，离线时使用 Windows 本地语音。",
   "engines": { "orca": ">=1.4.248" },
   "execution": "trusted-worker",
   "pluginApi": 1,
   "main": "src/worker.ts",
   "contributes": {
+    "events": [
+      { "on": "workspace.changed" },
+      { "on": "workspace.removed" }
+    ],
     "commands": [
       { "id": "toggle", "title": "朗读上一条回复 / 停止朗读" }
     ],
@@ -105,6 +109,7 @@
     ]
   },
   "capabilities": [
+    { "kind": "workspace:read" },
     { "kind": "storage:own" },
     { "kind": "settings:own" }
   ]

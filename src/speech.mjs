@@ -9,9 +9,12 @@ export function volumeOf(config) {
 export function clean(text, mode = 'smart') {
   const raw = String(text || '').replaceAll('\r', '').trim()
   if (mode === 'full') return raw
-  const coding = mode === 'code'
+  if (mode === 'code') {
+    // Keep operators, indentation, identifiers and URLs verbatim.
+    return raw.replace(/```(?:[\w.+#-]*[ \t]*\n)?([\s\S]*?)```/g, '$1').replace(/`([^`\n]+)`/g, '$1').trim()
+  }
   return raw
-    .replace(/```[\s\S]*?```/g, block => coding ? block.slice(3, -3) : ' ')
+    .replace(/```[\s\S]*?```/g, ' ')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
@@ -22,9 +25,9 @@ export function clean(text, mode = 'smart') {
       if (mode === 'body' || /^[-:|\s]+$/.test(cells)) return ' '
       return cells.split('|').map(cell => cell.trim()).join('，') + '。'
     })
-    .replace(/<\/?(?:p|br|div|span|em|strong|li|ol|ul|h[1-6]|a|img|code|pre)\b[^<>\n]*>/gi, match => coding ? match : ' ')
-    .replace(/https?:\/\/[^\s，。！？；]+/gi, url => coding ? url : '链接')
-    .replace(/\b(?:API|CPU|GPU|IP|URL|SQL|HTTP|HTTPS|npm)\b/gi, word => coding ? word : word.toUpperCase().split('').join(' '))
+    .replace(/<\/?(?:p|br|div|span|em|strong|li|ol|ul|h[1-6]|a|img|code|pre)\b[^<>\n]*>/gi, ' ')
+    .replace(/https?:\/\/[^\s，。！？；]+/gi, '链接')
+    .replace(/\b(?:API|CPU|GPU|IP|URL|SQL|HTTP|HTTPS|npm)\b/gi, word => word.toUpperCase().split('').join(' '))
     .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, ' ')
     .replace(/[ \t]+/g, ' ')
     .replace(/\n{3,}/g, '\n\n')
@@ -36,17 +39,16 @@ export function segments(text, max = 220, mode = 'smart') {
   if (!content) return []
   const parts = []
   let buffer = ''
-  // Split at punctuation, retaining paragraph pauses. Count separators in the limit.
-  for (const sentence of content.split(/(?<=[。！？!?；;\n])|(?<=\.)\s+/u)) {
-    const piece = sentence.trim()
-    if (!piece) {
-      if (buffer && sentence.includes('\n')) {
-        parts.push(buffer)
-        buffer = ''
-      }
+  // Short source lines share a request, retaining newlines. Prose keeps its paragraph breaks.
+  const units = mode === 'code' ? content.split(/(?<=\n)/u) : content.split(/(?<=[。！？!?；;\n])|(?<=\.)(?=\s)/u)
+  for (const unit of units) {
+    const piece = unit.endsWith('\n') ? unit.slice(0, -1) : unit
+    if (!piece.trim()) {
+      if (buffer) parts.push(buffer)
+      buffer = ''
       continue
     }
-    const separator = buffer && /[a-zA-Z0-9.]$/.test(buffer) ? ' ' : ''
+    const separator = mode === 'code' && buffer ? '\n' : ''
     if (buffer && buffer.length + separator.length + piece.length > max) {
       parts.push(buffer)
       buffer = ''
@@ -61,7 +63,7 @@ export function segments(text, max = 220, mode = 'smart') {
       parts.push(buffer.slice(0, cut).trim())
       buffer = buffer.slice(cut).trimStart()
     }
-    if (buffer && sentence.endsWith('\n')) {
+    if (mode !== 'code' && buffer && unit.endsWith('\n')) {
       parts.push(buffer)
       buffer = ''
     }
@@ -82,20 +84,30 @@ export function speakReply(text, config, status, done, progress, create = create
   const parts = segments(text, 220, config.mode)
   let settings = { ...config, volume: volumeOf(config) }
   let online = settings.provider === 'edge' && !settings.offlineOnly
-  let player, seekTimer, closed = false, paused = false, index = 0, offset = 0
+  let player, seekTimer, closed = false, paused = false, parked = false, index = 0, offset = 0
   const durations = parts.map(part => estimate(part, settings.rate))
   let duration = durations.reduce((sum, value) => sum + value, 0)
   let before = 0
 
   function report() {
     progress?.({ index, count: parts.length, elapsed: before + offset * durations[index], duration,
-      preview: parts[index].slice(0, 80), engine: online ? 'edge' : 'local', paused })
+      preview: parts[index], engine: online ? 'edge' : 'local', paused })
   }
   function stop() {
     if (closed) return
     closed = true
     clearTimeout(seekTimer)
     player?.close()
+  }
+  // Another workspace needs the audio device. Retain the segment and its fractional
+  // position, including a seek made while the segment was still being synthesized.
+  function park() {
+    if (closed || !paused || parked) return
+    parked = true
+    clearTimeout(seekTimer)
+    const previous = player
+    player = undefined
+    previous?.close()
   }
   function finish(code) {
     if (closed) return
@@ -110,6 +122,7 @@ export function speakReply(text, config, status, done, progress, create = create
     index = target
     offset = fraction
     before = durations.slice(0, index).reduce((sum, value) => sum + value, 0)
+    if (parked) return report()
     const audio = create((position, length) => {
       if (closed || player !== audio || length <= 0) return
       duration += length - durations[index]
@@ -183,6 +196,10 @@ export function speakReply(text, config, status, done, progress, create = create
     if (closed || !parts.length) return
     if (action === 'pause' || action === 'resume') {
       paused = action === 'pause'
+      if (parked && !paused) {
+        parked = false
+        return start(index, offset)
+      }
       player?.pause(paused)
       report()
     } else if (action === 'previous') jump(Math.max(0, index - 1), 0)
@@ -198,6 +215,6 @@ export function speakReply(text, config, status, done, progress, create = create
       start(index, offset)
     } else player?.volume(volumeOf(next))
   }
-  queueMicrotask(() => { if (!player) start(0) })
-  return Object.assign(stop, { control, configure })
+  queueMicrotask(() => { if (!player && !parked) start(index, offset) })
+  return Object.assign(stop, { control, configure, park })
 }

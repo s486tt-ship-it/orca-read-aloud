@@ -1,6 +1,6 @@
 import { defaults, type Config } from './settings'
 
-export type Control = { action: 'pause' | 'resume' | 'previous' | 'next' | 'restart' | 'seek' | 'skip' | 'clearQueue'; value?: number }
+export type Control = { action: 'pause' | 'resume' | 'previous' | 'next' | 'restart' | 'seek' | 'skip' | 'clearQueue' | 'stopAll'; value?: number }
 export type Playback = {
   index: number
   count: number
@@ -14,6 +14,10 @@ export type State = {
   playing: boolean
   fetching: boolean
   settingsError: boolean
+  offlinePending: boolean
+  offlineError: boolean
+  suspended: number
+  resumeVolume: number
   queued: number
   playback: Playback | null
   message: string
@@ -26,6 +30,10 @@ export const initial: State = {
   playing: false,
   fetching: false,
   settingsError: false,
+  offlinePending: false,
+  offlineError: false,
+  suspended: 0,
+  resumeVolume: 100,
   queued: 0,
   playback: null,
   revision: 0,

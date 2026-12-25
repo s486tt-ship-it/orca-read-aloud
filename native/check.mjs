@@ -66,8 +66,41 @@ async function exercise(provider) {
   console.log('PASS ', provider, 'stop and cleanup')
 }
 
+async function checkWorkspaceResume() {
+  let progress, completion
+  const config = { provider: 'local', rate: 0, volume: 0, mode: 'smart' }
+  const session = speakReply(sample, config, () => {}, code => { completion = code }, value => { progress = value })
+  try {
+    await until(() => progress?.elapsed > 0, 10000, 'start before workspace switch')
+    session.control({ action: 'next' })
+    const start = progress.elapsed
+    await until(() => progress.index === 1 && progress.elapsed > start + 0.25, 8000, 'second segment position')
+    session.control({ action: 'pause' })
+    session.park()
+    const position = progress.elapsed
+    await wait(600)
+    assert.equal(progress.elapsed, position)
+    session.control({ action: 'resume' })
+    assert.equal(progress.index, 1)
+    assert.equal(progress.elapsed, position)
+    let earliest = position
+    await until(() => {
+      earliest = Math.min(earliest, progress.elapsed)
+      return progress.elapsed > position + 0.15 || completion != null
+    }, 8000, 'resume preserved position')
+    assert.ok(earliest >= position - 0.05, 'workspace return restarted the current segment')
+    assert.ok(progress.elapsed > position)
+    await until(() => completion != null, 8000, 'complete resumed segment')
+    assert.equal(completion, 0)
+    console.log('PASS  local workspace resume at second segment offset')
+  } finally {
+    session()
+  }
+}
+
 try {
   await exercise('local')
+  await checkWorkspaceResume()
   if (process.argv.includes('--edge')) await exercise('edge')
 } finally {
   await rm(root, { recursive: true, force: true, maxRetries: 6 })

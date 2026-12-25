@@ -477,10 +477,11 @@ static class Reader {
     static string request;
     static readonly Dictionary<string, Speaker> buttons = new Dictionary<string, Speaker>();
     static IntPtr lastForeground;
-    static string lastSkip = "";
+    static HashSet<string> covered = new HashSet<string>();
     static void Draw() {
         var s = current;
         var wanted = new HashSet<string>();
+        var blocked = new HashSet<string>();
         var foreground = GetForegroundWindow();
         if(foreground != lastForeground) {
             lastForeground = foreground;
@@ -493,36 +494,38 @@ static class Reader {
                 buttons.TryGetValue(row.Key, out existing);
                 if(row.Bounds.IsEmpty) {
                     wanted.Add(row.Key);
-                    if(existing != null) existing.Hide();
-                    Skip(row.Key + " empty bounds");
+                    if(existing != null && existing.Visible) {
+                        existing.Hide();
+                        Log("hide " + row.Key + " empty bounds");
+                    }
                     continue;
                 }
                 var point = new Point(row.Bounds.Left + row.Bounds.Width/2, row.Bounds.Top + row.Bounds.Height/2);
                 // Our own windows (a tooltip, an earlier button) may cover the point.
                 var top = GetAncestor(WindowFromPoint(point), 2);
-                Speaker b;
-                if(!buttons.TryGetValue(row.Key, out b)) {
-                    if(top != host && !Ours(top)) { Skip(row.Key + " covered by " + top); continue; }
+                if(top != host && !Ours(top)) {
+                    blocked.Add(row.Key);
+                    if (!covered.Contains(row.Key)) Log("skip " + row.Key + " covered by " + top);
+                    continue;
+                }
+                Speaker b = existing;
+                if(b == null) {
                     b = new Speaker(row.Key);
                     buttons.Add(row.Key, b);
                     Log("create " + row.Key + " bounds=" + row.Bounds);
                 }
-                if(top != host && top != b.Handle && !Ours(top)) { Skip(row.Key + " covered by " + top + " over " + b.Handle); continue; }
                 wanted.Add(row.Key);
                 if(b.Bounds != row.Bounds) { Log("move " + row.Key + " " + b.Bounds + " -> " + row.Bounds); b.Bounds = row.Bounds; }
-                if(b.Playing != (row.Key == playing) && DateTime.UtcNow > b.HoldUntil) b.SetPlaying(row.Key == playing);
+                if(b.Playing == (row.Key == playing)) b.HoldUntil = DateTime.MinValue;
+                else if(DateTime.UtcNow > b.HoldUntil) b.SetPlaying(row.Key == playing);
                 if(!b.Visible) { b.Show(new WindowOwner(host)); Log("show " + row.Key + " bounds=" + row.Bounds + " handle=" + b.Handle); }
             }
         }
+        covered = blocked;
         foreach(var key in buttons.Keys.Where(k => !wanted.Contains(k)).ToList()) {
             Log("dispose " + key);
             buttons[key].Dispose(); buttons.Remove(key);
         }
-    }
-    static void Skip(string reason) {
-        if(reason == lastSkip) return;
-        lastSkip = reason;
-        Log("skip " + reason);
     }
     class WindowOwner : IWin32Window {
         public IntPtr Handle {get; private set;}

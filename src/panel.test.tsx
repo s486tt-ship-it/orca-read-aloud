@@ -106,3 +106,48 @@ test('the player routes pause, resume, jumps, seeking, queue and live volume cha
   assert.deepEqual(view.refusals, [])
   await view.unmount()
 })
+
+test('workspace controls expose suspension and keep the current transport and offline lock usable', async () => {
+  const actions: string[] = []
+  const active = { ...initial, playing: true, suspended: 1, message: '已返回项目，朗读保持暂停',
+    playback: { index: 1, count: 4, elapsed: 25, duration: 80, paused: true, preview: '当前的样例段落', engine: defaults.provider } }
+  const host = mockHost({ requests: {
+    'speech.get': () => active,
+    'speech.control': input => { actions.push(input.action); return initial },
+    'speech.configure': patch => ({ ...active, config: { ...defaults, ...patch } })
+  } })
+  const view = await mount(panel, { host, theme: 'dark' })
+  assert.ok(view.find({ text: /切回可续播/ }))
+  assert.ok(view.find({ text: /已保留手动暂停/ }))
+  assert.ok(view.find({ text: '继续' }))
+  await view.press({ label: '展开当前段' })
+  assert.equal(view.find({ text: '当前的样例段落' })?.props.truncate, false)
+  await view.press({ label: '收起当前段' })
+  await view.toggle({ label: '仅允许离线朗读' })
+  assert.equal(view.find({ label: '语音合成提供方' })?.disabled, true)
+  assert.equal(view.find({ label: 'Edge 语音' }), null)
+  await view.press({ text: '全部停止' })
+  assert.deepEqual(actions, ['stopAll'])
+  assert.equal(view.find({ text: '全部停止' }), null)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('a failed offline write can be retried and a reopened panel restores the last nonzero volume', async () => {
+  const current = { ...initial, offlineError: true, resumeVolume: 130, config: { ...defaults, offlineOnly: true, volume: 0 } }
+  const writes: unknown[] = []
+  const host = mockHost({ requests: {
+    'speech.get': () => current,
+    'speech.configure': patch => {
+      writes.push(patch)
+      return { ...current, offlineError: false, config: { ...current.config, ...patch } }
+    }
+  } })
+  const view = await mount(panel, { host })
+  await view.press({ text: '重试保存' })
+  assert.equal(view.find({ text: '重试保存' }), null)
+  await view.press({ text: '恢复声音' })
+  assert.deepEqual(writes, [{ offlineOnly: true }, { volume: 130 }])
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})

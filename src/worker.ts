@@ -5,7 +5,7 @@ import { normalize, readConfig, safeConfig, type Config } from './settings'
 import { speakReply } from './speech.mjs'
 import { watch } from './watch.mjs'
 
-type Session = (() => void) & { control?(input: Control): void; configure?(next: Config): void }
+type Session = (() => void) & { park?(): void; control?(input: Control): void; configure?(next: Config): void }
 type Speak = (
   text: string, config: Config, status: (message: string) => void,
   done: (code: number) => void, progress: (value: Playback) => void
@@ -18,6 +18,8 @@ type Monitor = {
   setAuto(enabled: boolean): void
   setSelection?(value: boolean): void
   cancelLatest?(): void
+  cancelAuto?(): void
+  resetWorkspace?(): void
 }
 type Connect = (
   reply: (id: string, text: string, auto: boolean) => void,
@@ -40,133 +42,211 @@ export function register(
   start: Config = initial.config,
   clipboard: () => Promise<string> = readClipboard
 ) {
+  type Entry = { id: string; text: string }
+  type Job = { cancel: Session; id?: string; auto: boolean; manualPause: boolean; playback: Playback | null }
+  type Reader = { job?: Job; queue: Entry[] }
+  let saved = start
   let config = start
-  let state: State = { ...initial, config, settingsError: start === safeConfig }
-  type Job = { cancel: Session; id?: string; auto: boolean }
-  let active: Job | undefined
+  let state: State = { ...initial, config, resumeVolume: start.volume || 100, settingsError: start === safeConfig }
   let monitor: Monitor | undefined
   let disposed = false
-  let suspendedProject: string | undefined
-  let suspendedPaused = false
   let request = 0
   let retry: ReturnType<typeof setTimeout> | undefined
-  const queue: { id: string; text: string }[] = []
+  let focus: Reader = { queue: [] }
+  const background = new Map<string, Reader>()
+  let workspace: string | undefined
+  let pendingLocks = 0
+  let checkingProvider = false
+  let offlineError = false
+  let chatTimer: ReturnType<typeof setTimeout> | undefined
+  let previousQueue: Entry[] | undefined
 
   function update(patch: Partial<State>) {
     if (disposed) return state
-    state = { ...state, ...patch, config, queued: queue.length, revision: state.revision + 1 }
+    state = {
+      ...state, ...patch, config, playing: !!focus.job, playback: focus.job?.playback ?? null,
+      queued: focus.queue.length, suspended: background.size, revision: state.revision + 1,
+      resumeVolume: config.volume || state.resumeVolume,
+      offlinePending: pendingLocks > 0 || checkingProvider, offlineError
+    }
     orca.panels.post('speech.changed', state)
     return state
   }
   function bar(message: string, playing: boolean) {
-    const failed = !playing && !['已停止', '朗读完成', '准备就绪'].includes(message)
+    const paused = focus.job?.playback?.paused
+    const failed = !playing && !['已停止', '朗读完成', '准备就绪', '切换项目，朗读已暂停'].includes(message)
     void orca.host.call('statusBar.update', {
       id: 'reader', icon: playing ? 'stop' : 'play', text: playing ? '停止' : '朗读',
-      tone: playing ? 'accent' : failed ? 'warning' : 'neutral',
-      tooltip: playing ? `正在朗读：${message} · 点击停止 (Ctrl+Alt+R)` : `${message} · 朗读上一条回复 (Ctrl+Alt+R)`
+      tone: paused || failed ? 'warning' : playing ? 'accent' : 'neutral',
+      tooltip: playing ? (paused ? '已暂停' : message) + ' · 点击停止 (Ctrl+Alt+R)' : message + ' · 朗读上一条回复 (Ctrl+Alt+R)'
     }).catch(() => orca.log('无法更新朗读状态栏'))
   }
   function report(message: string) {
-    monitor?.playing(active?.id)
-    bar(message, !!active)
-    return update({ playing: !!active, fetching: false, playback: null, message })
+    monitor?.playing(focus.job?.id)
+    bar(message, !!focus.job)
+    return update({ fetching: false, message })
+  }
+  function discard(reader: Reader) {
+    const job = reader.job
+    reader.job = undefined
+    reader.queue.length = 0
+    job?.cancel()
+  }
+  function clearQueue() {
+    clearTimeout(chatTimer)
+    previousQueue = undefined
+    focus.queue.length = 0
   }
   function stop() {
     request++
+    clearQueue()
     monitor?.cancelLatest?.()
-    queue.length = 0
-    suspendedProject = undefined
-    suspendedPaused = false
-    const current = active
-    active = undefined
-    current?.cancel()
+    monitor?.cancelAuto?.()
+    discard(focus)
     return report('已停止')
   }
+  function advance(code: number) {
+    const next = focus.queue.shift()
+    return next ? begin(next.text, next.id, true) : report(results[code] ?? '朗读失败')
+  }
+  function parkOthers() {
+    for (const reader of background.values()) reader.job?.cancel.park?.()
+  }
   function begin(text: string, id?: string, auto = false): State {
-    if (active || disposed) return state
+    if (focus.job || disposed) return state
     if (!text.trim()) return report(results[10])
-    const job: Job = { cancel: () => {}, id, auto }
-    active = job
+    // Preserve the paused session but release its devices if another workspace actually plays.
+    parkOthers()
+    const owner = focus
+    const job: Job = { cancel: () => {}, id, auto, manualPause: false, playback: null }
+    owner.job = job
     report(auto ? '自动朗读中' : '正在朗读')
     job.cancel = speak(text, config,
       message => {
-        if (active === job && message !== state.message) update({ message })
+        if (focus.job === job && message !== state.message) update({ message })
       },
       code => {
-        if (active !== job) return
-        active = undefined
-        suspendedProject = undefined
-        suspendedPaused = false
-        if (code !== 0 && code !== 10) queue.length = 0
-        const next = queue.shift()
-        if (next) begin(next.text, next.id, true)
-        else report(results[code] ?? '朗读失败')
+        if (owner.job !== job || disposed) return
+        owner.job = undefined
+        if (code !== 0 && code !== 10) owner.queue.length = 0
+        if (focus === owner) advance(code)
+        else if (!owner.queue.length) {
+          for (const [key, reader] of background) if (reader === owner) background.delete(key)
+          update({})
+        }
       },
-      playback => { if (active === job) update({ playback }) })
+      playback => {
+        if (owner.job !== job) return
+        const changed = job.playback?.paused !== playback.paused
+        job.playback = playback
+        if (focus !== owner) return
+        if (changed) bar(state.message, true)
+        update({})
+      })
     return state
   }
   function reply(id: string, text: string, auto: boolean) {
     if (disposed || !text.trim()) return
+    const { job, queue } = focus
     if (auto) {
-      if (!config.autoRead || state.fetching || active?.id === id) return
-      if (active && config.arrival === 'queue') {
+      if (!config.autoRead || state.fetching || job?.id === id) return
+      if (job && config.arrival === 'queue') {
         if (!queue.some(item => item.id === id)) queue.push({ id, text })
         update({})
         return
       }
-      if (active && !(config.arrival === 'replace' && active.auto)) return
+      if (job && !(config.arrival === 'replace' && job.auto && !job.manualPause)) return
     }
-    if (active || state.fetching) stop()
+    if (job || state.fetching) stop()
     begin(text, id, auto)
   }
   async function readLatest() {
-    if (active || state.fetching) return state
+    if (focus.job || state.fetching) return state
     const token = ++request
     update({ fetching: true, message: '正在获取回复' })
     const text = await monitor?.latest().catch(() => null)
     if (disposed || token !== request) return state
     return text ? begin(text, monitor?.latestKey?.() ?? '') : report(results[11])
   }
-  function apply(next: Config) {
-    config = next
-    monitor?.setAuto(next.autoRead)
-    monitor?.setSelection?.(next.selection)
-    if (!next.autoRead || next.arrival !== 'queue') queue.length = 0
-    if (!next.autoRead && active?.auto) stop()
-    else active?.cancel.configure?.(next)
-    return update({})
+  function switchReader(previous: string, current: string) {
+    if (disposed || previous === current) return
+    clearTimeout(chatTimer)
+    request++
+    monitor?.cancelLatest?.()
+    monitor?.cancelAuto?.()
+    const leaving = focus
+    if (previousQueue) leaving.queue = previousQueue
+    previousQueue = undefined
+    focus = background.get(current) ?? { queue: [] }
+    background.delete(current)
+    if (leaving.job || leaving.queue.length) {
+      background.set(previous, leaving)
+      if (leaving.job && !leaving.job.manualPause) leaving.job.cancel.control?.({ action: 'pause' })
+    }
+    const job = focus.job
+    if (job) {
+      if (!job.manualPause) {
+        parkOthers()
+        job.cancel.control?.({ action: 'resume' })
+      }
+      report(job.manualPause ? '已返回项目，朗读保持暂停' : '已恢复朗读')
+    } else if (focus.queue.length) advance(0)
+    else report(background.size ? '切换项目，朗读已暂停' : '准备就绪')
   }
-  function projectChange(previous: string, current: string) {
-    if (!active || disposed) return
-    if (current === suspendedProject) {
-      suspendedProject = undefined
-      if (!suspendedPaused) {
-        active.cancel.control?.({ action: 'resume' })
-        update({ message: '已恢复朗读' })
-      } else update({ message: '已返回项目，朗读保持暂停' })
-      suspendedPaused = false
-      return
+  // The host sends the initial focus and repeats it on terminal renames. UIA IDs can
+  // change every time the chat is mounted, so they are only a fallback for older hosts.
+  const workspaceChange = orca.events.on('workspace.changed', ({ context }) => {
+    const next = context?.workspaceId || (context?.displayName ? 'folder:' + context.displayName : '')
+    if (disposed || (workspace === undefined && !next) || workspace === next) return
+    const previous = workspace
+    workspace = next
+    if (previous !== undefined) {
+      monitor?.resetWorkspace?.()
+      switchReader(previous, workspace)
     }
-    if (previous !== current && suspendedProject === undefined) {
-      suspendedProject = previous
-      suspendedPaused = state.playback?.paused ?? false
-      if (!suspendedPaused) active.cancel.control?.({ action: 'pause' })
-      update({ message: '切换项目，朗读已暂停' })
+  })
+  const workspaceRemoved = orca.events.on('workspace.removed', ({ workspaceId }) => {
+    if (disposed) return
+    if (workspace === workspaceId) stop()
+    const reader = background.get(workspaceId)
+    if (reader) {
+      background.delete(workspaceId)
+      discard(reader)
+      update({})
     }
+  })
+  function chatChange(previous: string, current: string) {
+    if (workspace === undefined) return switchReader(previous, current)
+    // UIA can switch first. Detach the old queue immediately, but allow the host
+    // two foreground scans to associate it with the workspace we just left.
+    if (!focus.queue.length) return
+    clearTimeout(chatTimer)
+    previousQueue = focus.queue
+    focus.queue = []
+    chatTimer = setTimeout(() => { previousQueue = undefined }, 400)
+    update({})
   }
 
   orca.commands.register('toggle', async () => {
-    if (active || state.fetching) stop()
+    if (focus.job || state.fetching) stop()
     else await readLatest()
   })
   orca.panels.handle('speech.get', () => state)
   orca.panels.handle('speech.stop', stop)
   orca.panels.handle('speech.control', (input: Control) => {
+    if (input.action === 'stopAll') {
+      for (const reader of background.values()) discard(reader)
+      background.clear()
+      return stop()
+    }
     if (input.action === 'clearQueue') {
-      queue.length = 0
+      clearQueue()
       return update({})
     }
-    active?.cancel.control?.(input)
+    const job = focus.job
+    if (job && input.action === 'resume') parkOthers()
+    if (job && (input.action === 'pause' || input.action === 'resume')) job.manualPause = input.action === 'pause'
+    job?.cancel.control?.(input)
     return state
   })
   orca.panels.handle('speech.clipboard', async () => ({ text: await clipboard() }))
@@ -176,7 +256,24 @@ export function register(
     return begin(String(input.text || ''))
   })
 
-  // Serialize host notifications with panel writes, including readbacks from our own writes.
+  function apply() {
+    if (disposed) return state
+    config = pendingLocks || checkingProvider || offlineError ? { ...saved, offlineOnly: true } : saved
+    monitor?.setAuto(config.autoRead)
+    monitor?.setSelection?.(config.selection)
+    for (const [key, reader] of background) {
+      if (!config.autoRead || config.arrival !== 'queue') reader.queue.length = 0
+      if ((!config.autoRead && reader.job?.auto) || (!reader.job && !reader.queue.length)) {
+        background.delete(key)
+        discard(reader)
+      } else reader.job?.cancel.configure?.(config)
+    }
+    if (!config.autoRead || config.arrival !== 'queue') clearQueue()
+    if (!config.autoRead && focus.job?.auto) return stop()
+    focus.job?.cancel.configure?.(config)
+    return update({})
+  }
+  // Keep persisted settings separate from an offline request waiting for a host write.
   let configuring = Promise.resolve()
   function schedule(operation: () => Promise<State>) {
     const result = configuring.then(() => disposed ? state : operation())
@@ -185,58 +282,75 @@ export function register(
   }
   function refresh() {
     return schedule(async () => {
-      const next = await readConfig(orca.settings, config)
+      const next = await readConfig(orca.settings, saved)
       if (disposed) return state
       clearTimeout(retry)
-      if (next === config) {
+      if (next === saved) {
         retry = setTimeout(refresh, 5000)
         return update({ settingsError: true })
       }
+      checkingProvider = false
+      saved = next
       if (state.settingsError) update({ settingsError: false })
-      return apply(next)
+      return apply()
     })
   }
-  orca.panels.handle('speech.configure', (patch: Partial<Config>) => schedule(async () => {
-    const next = normalize(patch, config)
-    // Enforce an offline request before awaiting the host's persistence round trip.
-    if (next.offlineOnly || next.provider === 'local') active?.cancel.configure?.(next)
-    try {
-      for (const key of Object.keys(next) as (keyof Config)[]) {
-        if (next[key] !== config[key]) await orca.settings.set(key, next[key])
-      }
-    } catch (error) {
-      void refresh()
-      throw error
+  orca.panels.handle('speech.configure', (patch: Partial<Config>) => {
+    const lock = patch.offlineOnly === true || patch.provider === 'local'
+    if (lock) {
+      pendingLocks++
+      apply()
     }
-    return apply(next)
-  }))
-  orca.settings.onDidChange(() => { void refresh() })
+    return schedule(async () => {
+      const next = normalize(patch, saved)
+      try {
+        for (const key of Object.keys(next) as (keyof Config)[]) {
+          if (next[key] !== saved[key]) await orca.settings.set(key, next[key])
+        }
+        saved = next
+        if (lock || patch.offlineOnly === false || patch.provider === 'edge') offlineError = false
+      } catch (error) {
+        if (lock) offlineError = true
+        void refresh()
+        throw error
+      } finally {
+        if (lock) pendingLocks--
+        apply()
+      }
+      return state
+    })
+  })
+  const settingsChange = orca.settings.onDidChange(({ key }) => {
+    if ((key === 'offlineOnly' || key === 'provider') && !config.offlineOnly && config.provider === 'edge') {
+      checkingProvider = true
+      apply()
+    }
+    void refresh()
+  })
   if (state.settingsError) retry = setTimeout(refresh, 5000)
   if (connect) {
     monitor = connect(reply, connection => {
       if (connection !== state.connection) update({ connection })
     }, id => {
-      if (id && active?.id && id !== active.id) return
-      if (!id && active && active.id === undefined) {
-        queue.length = 0
-        update({})
-        return
-      }
-      if (active || state.fetching) stop()
+      if (id && focus.job?.id !== id) return
+      if (focus.job || state.fetching) stop()
     }, config.autoRead, message => {
-      if (!active && !state.fetching) report(message)
+      if (!focus.job && !state.fetching) report(message)
       void orca.log('朗读提示：' + message)
-    }, undefined, projectChange)
+    }, undefined, chatChange)
     monitor.setSelection?.(config.selection)
   }
   return () => {
     disposed = true
     clearTimeout(retry)
+    clearTimeout(chatTimer)
+    workspaceChange.dispose()
+    workspaceRemoved.dispose()
+    settingsChange.dispose()
     monitor?.close()
-    queue.length = 0
-    const current = active
-    active = undefined
-    current?.cancel()
+    discard(focus)
+    for (const reader of background.values()) discard(reader)
+    background.clear()
   }
 }
 

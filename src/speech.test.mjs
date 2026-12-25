@@ -37,6 +37,20 @@ test('technical text, mode differences, paragraph pauses and long text survive',
   assert.ok(segments('a'.repeat(110) + '\n' + 'b'.repeat(110)).every(piece => piece.length <= 220))
 })
 
+test('source lines share a segment without losing operators, indentation or sentence spacing', () => {
+  const code = 'def __init__(self, **kwargs):\n    x = 2 ** 8'
+  const block = '```python\n' + code + '\n```'
+  assert.equal(clean(block, 'code'), code)
+  assert.deepEqual(segments(block, 220, 'code'), [code])
+  const lines = Array.from({ length: 1500 }, (_, index) => 'x' + index + ' = i+1').join('\n')
+  const parts = segments(lines, 220, 'code')
+  assert.ok(parts.length < 100)
+  assert.ok(parts.every(part => part.length <= 220))
+  assert.equal(parts.join('\n'), lines)
+  const sample = 'Hello! Another sentence? Test.'
+  for (const mode of ['full', 'smart', 'code']) assert.deepEqual(segments(sample, 220, mode), [sample])
+})
+
 const edge = { volume: 100, provider: 'edge', voice: 'test', rate: 0 }
 test('a rejected prefetch falls back only for unread segments and releases both engines', async () => {
   const spoken = []

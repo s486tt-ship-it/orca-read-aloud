@@ -10,5 +10,10 @@ const playing: State = {
 export default defineCheck({
   fresh: { requests: { 'speech.get': () => ({ ...initial, connection: '已连接当前聊天' }) } },
   playing: { requests: { 'speech.get': () => playing } },
-  paused: { requests: { 'speech.get': () => ({ ...playing, queued: 2, playback: { ...playing.playback!, paused: true } }) } }
+  paused: { requests: { 'speech.get': () => ({ ...playing, queued: 2, playback: { ...playing.playback!, paused: true } }) } },
+  away: { requests: { 'speech.get': () => ({ ...initial, suspended: 1, message: '切换项目，朗读已暂停' }) } },
+  returned: { requests: { 'speech.get': () => ({ ...playing, suspended: 1, message: '已返回项目，朗读保持暂停',
+    playback: { ...playing.playback!, paused: true } }) } },
+  offline: { requests: { 'speech.get': () => ({ ...initial, offlineError: true,
+    config: { ...initial.config, offlineOnly: true, volume: 0 } }) } }
 })

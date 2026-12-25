@@ -7,27 +7,43 @@ import { fileURLToPath } from 'node:url'
 
 // Arm only on a live turn. A newly opened history or a scrolled-in row cannot trigger speech.
 export function newTurn() {
-  let chat, armed = false, candidate, stable = 0, previous, retries = 0
+  // Remember visible history even when a busy frame temporarily lacks its last row.
+  const history = new Map()
+  let chat, armed = false, candidate, stable = 0, retries = 0
   return (page, status, key, enabled) => {
     if (chat !== page || !enabled || page === '-') {
       chat = page
       armed = false
-      previous = undefined
       stable = 0
     }
     if (!enabled || page === '-') return
+    let seen = history.get(page)
+    if (!seen) {
+      if (history.size >= 32) history.delete(history.keys().next().value)
+      seen = new Set()
+      history.set(page, seen)
+    }
+    function remember() {
+      if (key === '-' || seen.has(key)) return
+      if (seen.size >= 256) seen.delete(seen.values().next().value)
+      seen.add(key)
+    }
     if (status === 'busy') {
-      if (!armed) previous = key
+      if (!armed) remember()
       armed = true
       stable = retries = 0
       return
     }
-    if (!armed) return
-    if (++retries > 12) { armed = false; return }
-    if (key === '-' || key === previous) { stable = 0; return }
+    if (!armed || ++retries > 12) {
+      armed = false
+      remember()
+      return
+    }
+    if (key === '-' || seen.has(key)) { stable = 0; return }
     if (key !== candidate) { candidate = key; stable = 0 }
     if (++stable >= 3) {
       armed = false
+      remember()
       return key
     }
   }
@@ -73,12 +89,12 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
       const [event, id, status, key] = line.split(' ')
       if (event === 'SCAN') {
         failures = 0
-        if (lastChat && lastChat !== id) {
+        if (id === '-' || (lastChat && lastChat !== id)) {
           requestedAuto = manualKey = undefined
           settleLatest()
-          onProjectChange(lastChat, id)
+          if (id !== '-') onProjectChange(lastChat, id)
         }
-        lastChat = id
+        if (id !== '-') lastChat = id
         if (status === 'busy' || key !== requestedAuto) requestedAuto = undefined
         if (status === 'busy') manualKey = undefined
         onChange(id === '-' ? '等待打开聊天窗口' : '已连接当前聊天')
@@ -119,6 +135,15 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
     playing(id) { playing = id || ''; send('PLAY ' + playing) },
     setSelection(value) { selection = value; send('SELECT ' + Number(value)) },
     cancelLatest: () => settleLatest(),
+    cancelAuto() {
+      requestedAuto = undefined
+      turn('-', 'idle', '-', enabled)
+    },
+    resetWorkspace() {
+      lastChat = manualKey = requestedAuto = undefined
+      settleLatest()
+      turn('-', 'idle', '-', enabled)
+    },
     setAuto(value) {
       if (enabled === value) return
       enabled = value
