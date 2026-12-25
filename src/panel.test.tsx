@@ -2,6 +2,32 @@ import { assert, mockHost, mount, test } from 'orca/testing'
 import * as panel from './panel'
 import { initial } from './protocol'
 import { defaults } from './settings'
+import { interfaceLanguages } from './languages'
+import { translator } from './messages'
+
+test('all Orca interface languages render playback and offline controls with matching localized labels', async () => {
+  const labels: Record<string, string> = {
+    'zh-CN': '朗读语言', 'zh-TW': '朗讀語言', 'en-US': 'Reading language', 'ja-JP': '読み上げ言語',
+    'ko-KR': '읽기 언어', 'de-DE': 'Vorlesesprache', 'es-ES': 'Idioma de lectura', 'fr-FR': 'Langue de lecture',
+    'pt-BR': 'Idioma de leitura', 'ru-RU': 'Язык чтения', 'tr-TR': 'Okuma dili'
+  }
+  for (const { value: locale } of interfaceLanguages) {
+    const t = translator('auto', locale)
+    const playing = { ...initial, playing: true, message: 'Windows 本地语音',
+      config: { ...defaults, offlineOnly: true, volume: 300 },
+      playback: { index: 0, count: 2, elapsed: 1, duration: 12, paused: false, preview: 'Sample', engine: 'local' as const } }
+    const host = mockHost({ requests: { 'speech.get': () => playing } })
+    const view = await mount(panel, { host, locale, theme: 'dark' })
+    assert.equal(view.valueOf({ label: labels[locale] }), 'auto')
+    assert.equal(view.valueOf({ label: t('音量（%）') }), 300)
+    assert.ok(view.find({ text: t('暂停') }))
+    assert.ok(view.find({ text: t('停止') }))
+    assert.equal(view.find({ label: t('Edge 语音') }), null)
+    assert.deepEqual(view.errors, [])
+    assert.deepEqual(view.warnings, [])
+    await view.unmount()
+  }
+})
 
 test('reads the latest reply and saves voice settings', async () => {
   const sources: unknown[] = []
@@ -17,7 +43,7 @@ test('reads the latest reply and saves voice settings', async () => {
       return { ...initial, config: { ...defaults, ...patch } }
     }
   } })
-  const view = await mount(panel, { host })
+  const view = await mount(panel, { locale: 'zh-CN', host })
   assert.equal(view.find({ role: 'status' })?.text, '准备就绪')
   await view.toggle({ label: '朗读回复' })
   await view.select({ label: 'Edge 语音' }, 'zh-CN-YunxiNeural')
@@ -42,7 +68,7 @@ test('paste overwrites the text box every time and reads typed text', async () =
     'speech.start': input => { sources.push(input); return { ...initial, playing: true, message: '正在朗读' } },
     'speech.clipboard': () => ({ text: clipboard })
   } })
-  const view = await mount(panel, { host })
+  const view = await mount(panel, { locale: 'zh-CN', host })
   await view.type({ label: '朗读文字' }, '手动输入的内容', { replace: true })
   assert.equal(view.valueOf({ label: '朗读文字' }), '手动输入的内容')
   await view.press({ text: '一键粘贴' })
@@ -78,7 +104,7 @@ test('the player routes pause, resume, jumps, seeking, queue and live volume cha
     },
     'speech.stop': () => ({ ...initial, message: '已停止' })
   } })
-  const view = await mount(panel, { host, theme: 'dark' })
+  const view = await mount(panel, { locale: 'zh-CN', host, theme: 'dark' })
   await view.press({ text: '暂停' })
   assert.equal(view.find({ role: 'status' })?.text, '已暂停')
   await view.press({ text: '上一段' })
@@ -116,7 +142,7 @@ test('workspace controls expose suspension and keep the current transport and of
     'speech.control': input => { actions.push(input.action); return initial },
     'speech.configure': patch => ({ ...active, config: { ...defaults, ...patch } })
   } })
-  const view = await mount(panel, { host, theme: 'dark' })
+  const view = await mount(panel, { locale: 'zh-CN', host, theme: 'dark' })
   assert.ok(view.find({ text: /切回可续播/ }))
   assert.ok(view.find({ text: /已保留手动暂停/ }))
   assert.ok(view.find({ text: '继续' }))
@@ -143,11 +169,52 @@ test('a failed offline write can be retried and a reopened panel restores the la
       return { ...current, offlineError: false, config: { ...current.config, ...patch } }
     }
   } })
-  const view = await mount(panel, { host })
+  const view = await mount(panel, { locale: 'zh-CN', host })
   await view.press({ text: '重试保存' })
   assert.equal(view.find({ text: '重试保存' }), null)
   await view.press({ text: '恢复声音' })
   assert.deepEqual(writes, [{ offlineOnly: true }, { volume: 130 }])
   assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('the panel follows Orca and filters voices and preview text when the reading language changes', async () => {
+  const current = { ...initial, config: { ...defaults } }
+  let locale = ''
+  const samples: string[] = []
+  const host = mockHost({ requests: {
+    'speech.get': input => { locale = input?.locale ?? ''; return current },
+    'speech.configure': patch => {
+      current.config = { ...current.config, ...patch }
+      return { ...current }
+    },
+    'speech.start': input => {
+      if (input.source === 'text') samples.push(input.text)
+      return current
+    }
+  } })
+  const view = await mount(panel, { host, locale: 'en-GB' })
+  assert.equal(locale, 'en-GB')
+  assert.equal(view.valueOf({ label: 'Reading language' }), 'auto')
+  assert.equal(view.valueOf({ label: 'Edge voice' }), 'en-GB-HollieNeural')
+  await view.press({ text: 'Preview voice' })
+  await view.select({ label: 'Reading language' }, 'ja-JP')
+  assert.equal(view.valueOf({ label: 'Edge voice' }), 'ja-JP-NanamiNeural')
+  await view.select({ label: 'Edge voice' }, 'ja-JP-KeitaNeural')
+  await view.press({ text: 'Preview voice' })
+  assert.ok(samples[0].startsWith('Hello'))
+  assert.ok(samples[1].startsWith('こんにちは'))
+  await view.slide({ label: 'Volume (%)' }, 300)
+  await view.press({ text: 'Mute' })
+  await view.press({ text: 'Unmute' })
+  assert.equal(current.config.volume, 300)
+  await view.toggle({ label: 'Advanced' })
+  await view.select({ label: 'Panel language' }, 'zh-CN')
+  assert.equal(view.valueOf({ label: '朗读语言' }), 'ja-JP')
+  assert.equal(view.valueOf({ label: 'Edge 语音' }), 'ja-JP-KeitaNeural')
+  await view.select({ label: '朗读语言' }, 'auto')
+  assert.equal(view.valueOf({ label: 'Edge 语音' }), 'en-GB-HollieNeural')
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.refusals, [])
   await view.unmount()
 })

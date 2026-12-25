@@ -97,7 +97,8 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
         if (id !== '-') lastChat = id
         if (status === 'busy' || key !== requestedAuto) requestedAuto = undefined
         if (status === 'busy') manualKey = undefined
-        onChange(id === '-' ? '等待打开聊天窗口' : '已连接当前聊天')
+        const locale = / locale=([a-zA-Z-]+)$/.exec(line)?.[1]
+        onChange(id === '-' ? '等待打开聊天窗口' : '已连接当前聊天', locale)
         const read = turn(id, status, key, enabled)
         if (read && read !== manualKey) {
           requestedAuto = read

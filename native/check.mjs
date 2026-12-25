@@ -6,16 +6,26 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as wait } from 'node:timers/promises'
+import { createAudio } from '../src/audio.mjs'
 import { speakReply } from '../src/speech.mjs'
 
 const helper = fileURLToPath(new URL('./ReplyButtons.exe', import.meta.url))
 const scans = execFileSync(helper, ['--check-protocol'], { encoding: 'utf8', windowsHide: true, timeout: 5000 })
 assert.equal(scans.match(/^SCAN sample idle new /gm)?.length, 3)
-console.log('PASS  ReplyButtons busy → three stable scans')
+assert.equal(scans.match(/ locale=en$/gm)?.length, 4)
+console.log('PASS  ReplyButtons localized toolbar and three stable scans')
+
+const player = fileURLToPath(new URL('./AudioGain.exe', import.meta.url))
+const result = execFileSync(player, ['--check-protocol'], { encoding: 'utf8', windowsHide: true, timeout: 5000 })
+assert.match(result, /^GAIN 300$/m)
+const installed = Array.from(result.matchAll(/^VOICE ([\w-]+)/gm), match => match[1])
+console.log('PASS  300% PCM gain, clipping, mute and voice matching. Installed:', installed.join(', '))
 
 const root = await mkdtemp(join(tmpdir(), 'read-aloud-check-'))
 process.env.TEMP = process.env.TMP = root
 const sample = '这是第一段，用来检查暂停和恢复。\n第二段播放结束。'
+const englishSample = 'This sample checks pause and resume.\nThis is the second paragraph.'
+const localLanguage = installed.includes('zh-CN') ? 'zh-CN' : 'en-US'
 
 async function until(condition, ms, label) {
   const expires = Date.now() + ms
@@ -25,11 +35,34 @@ async function until(condition, ms, label) {
   }
 }
 
-async function exercise(provider) {
+async function checkLocalLanguages() {
+  const audio = createAudio(() => {})
+  const play = (language, text) => audio.play(text, null, { language, rate: 0, volume: 0 }, 0, false)
+  try {
+    if (installed.includes('en-US')) {
+      assert.equal(await play('en-US', 'Voice test.'), 0)
+      assert.equal(await play('en-GB', 'Voice test.'), 0)
+      console.log('PASS  local English and regional match')
+    }
+    if (installed.includes('zh-CN')) {
+      assert.equal(await play('zh-CN', '语音测试。'), 0)
+      console.log('PASS  local Mandarin in the same player')
+    }
+    assert.equal(await play('zz-ZZ', 'Test.'), 12)
+    console.log('PASS  missing voice does not reuse another language')
+  } finally {
+    audio.close()
+  }
+}
+
+async function exercise(provider, language = 'zh-CN') {
   let current, completion
   const changes = []
-  const config = { provider, rate: 0, volume: 0, voice: 'zh-CN-XiaoxiaoNeural', mode: 'smart' }
-  const session = speakReply(sample, config, message => changes.push(message), code => { completion = code },
+  const english = language === 'en-US'
+  const text = english ? englishSample : sample
+  const voice = english ? 'en-US-JennyNeural' : 'zh-CN-XiaoxiaoNeural'
+  const config = { provider, language, rate: 0, volume: 0, voice, mode: 'smart' }
+  const session = speakReply(text, config, message => changes.push(message), code => { completion = code },
     value => { current = value })
   try {
     await until(() => current?.elapsed > 0 || completion != null, 30000, 'first audio')
@@ -48,12 +81,12 @@ async function exercise(provider) {
     assert.equal(current.engine, provider, changes.join(' → '))
     assert.equal(current.index, 1)
     assert.equal(completion, 0)
-    console.log('PASS ', provider, 'two segments, pause, resume, complete, duration', current.duration.toFixed(2), 's')
+    console.log('PASS ', provider, language, 'two segments, pause, resume, complete, duration', current.duration.toFixed(2), 's')
   } finally {
     session()
   }
   let updates = 0
-  const stop = speakReply(sample, config, () => {}, () => { updates++ }, value => { if (value.elapsed > 0) updates++ })
+  const stop = speakReply(text, config, () => {}, () => { updates++ }, value => { if (value.elapsed > 0) updates++ })
   try {
     await until(() => updates > 0, 30000, 'cancel during playback')
   } finally {
@@ -68,8 +101,9 @@ async function exercise(provider) {
 
 async function checkWorkspaceResume() {
   let progress, completion
-  const config = { provider: 'local', rate: 0, volume: 0, mode: 'smart' }
-  const session = speakReply(sample, config, () => {}, code => { completion = code }, value => { progress = value })
+  const config = { provider: 'local', language: localLanguage, rate: 0, volume: 0, mode: 'smart' }
+  const text = localLanguage === 'zh-CN' ? sample : englishSample
+  const session = speakReply(text, config, () => {}, code => { completion = code }, value => { progress = value })
   try {
     await until(() => progress?.elapsed > 0, 10000, 'start before workspace switch')
     session.control({ action: 'next' })
@@ -99,9 +133,13 @@ async function checkWorkspaceResume() {
 }
 
 try {
-  await exercise('local')
+  await checkLocalLanguages()
+  await exercise('local', localLanguage)
   await checkWorkspaceResume()
-  if (process.argv.includes('--edge')) await exercise('edge')
+  if (process.argv.includes('--edge')) {
+    await exercise('edge')
+    await exercise('edge', 'en-US')
+  }
 } finally {
   await rm(root, { recursive: true, force: true, maxRetries: 6 })
 }

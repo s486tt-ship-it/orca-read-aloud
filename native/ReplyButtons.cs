@@ -28,15 +28,41 @@ static class Reader {
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
     struct POINT { public int X, Y; }
     static readonly TreeWalker Raw = TreeWalker.RawViewWalker;
-    static readonly Condition Chats = Names("对话", "Conversation");
-    static readonly Condition Actions = Names("复制消息", "Copy message", "智能体正在回复", "Agent is responding");
-    static readonly Condition Stop = Names("停止智能体", "Stop agent");
+    // Match the accessibility names of Orca's native chat, independently of the reading language.
+    sealed class ChatLabels {
+        public readonly string Locale, Chat, Copy, Responding, Stop, Reply, Fork, Read, StopReading;
+        public ChatLabels(string locale, string chat, string copy, string responding, string stop,
+                          string reply, string fork, string read, string stopReading) {
+            Locale = locale; Chat = chat; Copy = copy; Responding = responding; Stop = stop;
+            Reply = reply; Fork = fork; Read = read; StopReading = stopReading;
+        }
+        public bool IsFork(string name) {
+            return name == Fork || (Locale == "en" && name.IndexOf("branch", StringComparison.OrdinalIgnoreCase) >= 0)
+                || (Locale == "zh" && name.Contains("分支"));
+        }
+    }
+    static readonly ChatLabels[] Languages = {
+        new ChatLabels("en", "Conversation", "Copy message", "Agent is responding", "Stop the agent", "Reply", "Fork from this response", "Read this reply", "Stop reading"),
+        new ChatLabels("de", "Unterhaltung", "Nachricht kopieren", "Der Agent antwortet", "Agenten stoppen", "Antworten", "Ab dieser Antwort abzweigen", "Antwort vorlesen", "Vorlesen beenden"),
+        new ChatLabels("es", "Conversación", "Copiar mensaje", "El agente está respondiendo", "Detener el agente", "Responder", "Crear una rama desde esta respuesta", "Leer esta respuesta", "Detener lectura"),
+        new ChatLabels("fr", "Conversation", "Copier le message", "L'agent répond", "Arrêter l'agent", "Répondre", "Créer une branche à partir de cette réponse", "Lire cette réponse", "Arrêter la lecture"),
+        new ChatLabels("ja", "会話", "メッセージをコピーする", "Agent が応答中です", "Agent を停止", "返信", "この応答から分岐", "この返信を読み上げる", "読み上げを停止"),
+        new ChatLabels("ko", "대화", "메시지 복사", "에이전트가 응답 중", "에이전트 중지", "답장", "이 응답에서 분기", "이 답변 읽기", "읽기 중지"),
+        new ChatLabels("pt", "Conversa", "Copiar mensagem", "O agente está respondendo", "Parar o agente", "Responder", "Criar ramificação a partir desta resposta", "Ler esta resposta", "Parar leitura"),
+        new ChatLabels("ru", "Разговор", "Копировать сообщение", "Агент отвечает", "Остановить агента", "Ответить", "Создать ответвление от этого ответа", "Прочитать ответ", "Остановить чтение"),
+        new ChatLabels("tr", "Sohbet", "Mesajı kopyala", "Ajan yanıt veriyor", "Ajanı durdur", "Yanıtla", "Bu yanıttan çatalla", "Bu yanıtı oku", "Okumayı durdur"),
+        new ChatLabels("zh", "对话", "复制消息", "智能体正在回复", "停止智能体", "回复", "从此回复创建分支", "朗读此回复", "停止朗读"),
+        new ChatLabels("zh-Hant", "對話", "複製訊息", "代理程式正在回覆", "停止代理程式", "回覆", "從此回覆建立分支", "朗讀此回覆", "停止朗讀")
+    };
+    static readonly Condition Chats = Names(Languages.Select(l => l.Chat).Distinct().ToArray());
+    static readonly Condition Actions = Names(Languages.SelectMany(l => new[] { l.Copy, l.Responding }).ToArray());
+    static readonly Condition Stop = Names(Languages.Select(l => l.Stop).Concat(new[] { "Stop agent" }).ToArray());
     static readonly uint SelfPid = (uint)Process.GetCurrentProcess().Id;
     static Condition Names(params string[] names) {
         return new OrCondition(names.Select(n => (Condition)new PropertyCondition(UI.NameProperty, n)).ToArray());
     }
     static string Id(UI e) { return String.Join("-", e.GetRuntimeId()); }
-    static bool IsCopy(string name) { return name == "复制消息" || name == "Copy message"; }
+    static ChatLabels CopyLabels(string name) { return Languages.FirstOrDefault(l => l.Copy == name); }
     static UI Ancestor(UI e, Func<UI,bool> matches) {
         for(int i = 0; i < 96 && e != null; ++i, e = Raw.GetParent(e)) if(matches(e)) return e;
         return null;
@@ -82,7 +108,7 @@ static class Reader {
         string ReadOnce() {
             try {
                 var doc = Ancestor(Body, e => e.Current.ControlType == ControlType.Document);
-                if(doc == null || !IsCopy(Copy.Current.Name) || Id(Raw.GetParent(Copy)) != Id(Body)) return "";
+                if(doc == null || CopyLabels(Copy.Current.Name) == null || Id(Raw.GetParent(Copy)) != Id(Body)) return "";
                 var pattern = (TextPattern)doc.GetCurrentPattern(TextPattern.Pattern);
                 var range = pattern.RangeFromChild(Body);
                 try {
@@ -98,10 +124,8 @@ static class Reader {
             }
         }
     }
-    static readonly string[] Toolbar = {
-        "复制消息", "Copy message", "回复", "Reply", "从此回复创建分支", "Branch from this reply",
-        "朗读此回复", "停止朗读", "Read this reply", "Stop reading"
-    };
+    static readonly HashSet<string> Toolbar = new HashSet<string>(Languages.SelectMany(l =>
+        new[] { l.Copy, l.Reply, l.Fork, l.Read, l.StopReading })) { "Branch from this reply" };
     static string TrimToolbar(string text) {
         var lines = text.Replace("\r", "").Split('\n').ToList();
         while(lines.Count > 0 && (String.IsNullOrWhiteSpace(lines[lines.Count - 1]) || Toolbar.Contains(lines[lines.Count - 1].Trim()))) {
@@ -112,6 +136,7 @@ static class Reader {
     class Snapshot {
         public IntPtr Window;
         public string Chat = "";
+        public ChatLabels Labels;
         public bool Busy;
         public Rect Clip;
         public List<Answer> Answers = new List<Answer>();
@@ -158,12 +183,20 @@ static class Reader {
         UI pane = Ancestor(chat, e => e.Current.ClassName.StartsWith("native-chat-appearance"));
         if(pane == null) return result;
         result.Chat = Id(chat);
+        // English and French share “Conversation”. A button or busy indicator disambiguates them.
+        var chatName = chat.Current.Name;
+        if (chatName != "Conversation") result.Labels = Languages.FirstOrDefault(l => l.Chat == chatName);
         result.Busy = pane.FindFirst(TreeScope.Descendants, Stop) != null;
         var clip = chat.Current.BoundingRectangle;
         result.Clip = clip;
         foreach(UI control in chat.FindAll(TreeScope.Descendants, Actions)) {
-            if(!IsCopy(control.Current.Name)) {
-                if(control.Current.ControlType == ControlType.Group) result.Busy = true;
+            string action = control.Current.Name;
+            var labels = CopyLabels(action);
+            if(labels == null) {
+                if(control.Current.ControlType == ControlType.Group) {
+                    result.Busy = true;
+                    result.Labels = Languages.FirstOrDefault(l => l.Responding == action) ?? result.Labels;
+                }
                 continue;
             }
             if(control.Current.ControlType != ControlType.Button) continue;
@@ -174,12 +207,13 @@ static class Reader {
             var reply = Raw.GetNextSibling(control);
             if(reply == null || reply.Current.ControlType != ControlType.Button) continue;
             var name = reply.Current.Name;
-            if(name != "回复" && name != "Reply") continue;
+            if(name != labels.Reply) continue;
+            result.Labels = labels;
             // Only a finished answer also offers "branch from this reply"; a live answer does not.
             bool finished = false;
             for(var sibling = Raw.GetNextSibling(reply); sibling != null && sibling.Current.ControlType == ControlType.Button; sibling = Raw.GetNextSibling(sibling)) {
                 var label = sibling.Current.Name;
-                if(label.Contains("分支") || label.ToLowerInvariant().Contains("branch")) { finished = true; break; }
+                if(labels.IsFork(label)) { finished = true; break; }
             }
             if(!finished) continue;
             var row = new Answer { Body = body, Copy = control, Key = Id(body), Bounds = Position(control, clip) };
@@ -256,7 +290,9 @@ static class Reader {
         }
         public void SetPlaying(bool play) {
             Playing = play;
-            AccessibleName = play ? "停止朗读" : "朗读此回复";
+            var labels = current == null ? null : current.Labels;
+            if (labels == null) labels = Languages[0];
+            AccessibleName = play ? labels.StopReading : labels.Read;
             tip.SetToolTip(this, AccessibleName);
             RefreshColors();
             Invalidate();
@@ -435,7 +471,8 @@ static class Reader {
                 current = s;
                 missed = 0;
                 string state = (s.Chat.Length == 0 ? "-" : s.Chat) + " " + (s.Busy ? "busy" : "idle") + " " +
-                    (s.Latest == null ? "-" : s.Latest.Key) + " n=" + s.Answers.Count;
+                    (s.Latest == null ? "-" : s.Latest.Key) + " n=" + s.Answers.Count +
+                    (s.Labels == null ? "" : " locale=" + s.Labels.Locale);
                 if(state != lastState) { lastState = state; Log("scan " + state); }
                 // The worker counts consecutive scans, including identical idle frames.
                 Send("SCAN " + state);
@@ -535,12 +572,16 @@ static class Reader {
         SetProcessDpiAwarenessContext(new IntPtr(-4));
         Console.OutputEncoding = new UTF8Encoding(false);
         if(args.Length > 0 && args[0] == "--check-protocol") {
+            foreach (var labels in Languages) {
+                if (CopyLabels(labels.Copy) != labels || !labels.IsFork(labels.Fork) || labels.IsFork(labels.Reply)) return 1;
+                if (TrimToolbar("sample\n" + labels.Copy + "\n" + labels.Reply + "\n" + labels.Fork) != "sample") return 1;
+            }
             // Exercise the production scan publisher without reading a real conversation.
             int frame = 0;
             Watch(delegate {
                 frame++;
                 running = frame < 4;
-                return new Snapshot { Chat = "sample", Busy = frame == 1,
+                return new Snapshot { Chat = "sample", Busy = frame == 1, Labels = CopyLabels("Copy message"),
                     Latest = new Answer { Key = frame == 1 ? "old" : "new" } };
             });
             return 0;

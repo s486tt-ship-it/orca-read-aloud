@@ -1,13 +1,13 @@
 import { createAudio } from './audio.mjs'
+import { clampVolume } from './volume.mjs'
 
-// Volume is stored as a percentage, 0..200; 100 keeps the original loudness.
 export function volumeOf(config) {
-  const value = Number(config?.volume)
-  return Number.isFinite(value) ? Math.max(0, Math.min(200, Math.round(value))) : 100
+  return clampVolume(Number(config?.volume)) ?? 100
 }
 
-export function clean(text, mode = 'smart') {
+export function clean(text, mode = 'smart', language = 'zh-CN') {
   const raw = String(text || '').replaceAll('\r', '').trim()
+  const chinese = language.startsWith('zh')
   if (mode === 'full') return raw
   if (mode === 'code') {
     // Keep operators, indentation, identifiers and URLs verbatim.
@@ -23,10 +23,10 @@ export function clean(text, mode = 'smart') {
     .replace(/^[ \t]*[-*+][ \t]+/gm, '')
     .replace(/^[ \t]*\|(.+)\|[ \t]*$/gm, (_, cells) => {
       if (mode === 'body' || /^[-:|\s]+$/.test(cells)) return ' '
-      return cells.split('|').map(cell => cell.trim()).join('，') + '。'
+      return cells.split('|').map(cell => cell.trim()).join(chinese ? '，' : ', ') + (chinese ? '。' : '.')
     })
     .replace(/<\/?(?:p|br|div|span|em|strong|li|ol|ul|h[1-6]|a|img|code|pre)\b[^<>\n]*>/gi, ' ')
-    .replace(/https?:\/\/[^\s，。！？；]+/gi, '链接')
+    .replace(/https?:\/\/[^\s，。！？；]+/gi, chinese ? '链接' : ' ')
     .replace(/\b(?:API|CPU|GPU|IP|URL|SQL|HTTP|HTTPS|npm)\b/gi, word => word.toUpperCase().split('').join(' '))
     .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, ' ')
     .replace(/[ \t]+/g, ' ')
@@ -34,13 +34,13 @@ export function clean(text, mode = 'smart') {
     .trim()
 }
 
-export function segments(text, max = 220, mode = 'smart') {
-  const content = clean(text, mode)
+export function segments(text, max = 220, mode = 'smart', language = 'zh-CN') {
+  const content = clean(text, mode, language)
   if (!content) return []
   const parts = []
   let buffer = ''
   // Short source lines share a request, retaining newlines. Prose keeps its paragraph breaks.
-  const units = mode === 'code' ? content.split(/(?<=\n)/u) : content.split(/(?<=[。！？!?；;\n])|(?<=\.)(?=\s)/u)
+  const units = mode === 'code' ? content.split(/(?<=\n)/u) : content.split(/(?<=[。！？!?；;؟؛।\n])|(?<=\.)(?=\s)/u)
   for (const unit of units) {
     const piece = unit.endsWith('\n') ? unit.slice(0, -1) : unit
     if (!piece.trim()) {
@@ -81,7 +81,7 @@ function estimate(text, rate) {
 // A seek or fallback replaces the playback pipeline. Late completions cannot advance it.
 /** @param {((value: import('./protocol').Playback) => void)=} progress */
 export function speakReply(text, config, status, done, progress, create = createAudio) {
-  const parts = segments(text, 220, config.mode)
+  const parts = segments(text, 220, config.mode, config.language)
   let settings = { ...config, volume: volumeOf(config) }
   let online = settings.provider === 'edge' && !settings.offlineOnly
   let player, seekTimer, closed = false, paused = false, parked = false, index = 0, offset = 0
@@ -209,11 +209,14 @@ export function speakReply(text, config, status, done, progress, create = create
     else if (action === 'skip' && Number.isFinite(value)) seek(before + offset * durations[index] + value)
   }
   function configure(next) {
+    const changeLanguage = settings.language !== next.language
+    const changeVoice = online && settings.voice !== next.voice
     settings = { ...next, volume: volumeOf(next) }
-    if (online && (next.provider === 'local' || next.offlineOnly)) {
-      online = false
-      start(index, offset)
-    } else player?.volume(volumeOf(next))
+    const lockOffline = online && (next.provider === 'local' || next.offlineOnly)
+    if (lockOffline) online = false
+    // Discard prefetched files and in-flight synthesis from the previous language.
+    if (lockOffline || changeLanguage || changeVoice) start(index, offset)
+    else player?.volume(settings.volume)
   }
   queueMicrotask(() => { if (!player && !parked) start(index, offset) })
   return Object.assign(stop, { control, configure, park })

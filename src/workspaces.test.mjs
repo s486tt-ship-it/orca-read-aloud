@@ -18,6 +18,7 @@ async function fixture(config = {}, save) {
       closed: false, paused: false, position,
       prepare() { preparations++; return Promise.resolve('sample.mp3') },
       play(text, file, settings, offset, paused) {
+        player.settings = settings
         player.offset = offset
         player.local = !file
         player.paused = paused
@@ -60,6 +61,33 @@ async function fixture(config = {}, save) {
   return { worker, switchTo, players, commands, emit, complete, sample,
     preparations: () => preparations, get: () => worker.request('speech.get') }
 }
+
+test('chat locale drives auto-read without opening a panel and live language changes retain paused position', async () => {
+  const t = await fixture({ provider: 'edge' })
+  t.emit('SCAN a idle old n=1 locale=ja')
+  t.complete('a', 'one')
+  await flush()
+  const original = t.players[0]
+  assert.equal(original.settings.voice, 'ja-JP-NanamiNeural')
+  original.position(7, 20)
+  await t.worker.request('speech.control', { action: 'pause' })
+  await t.worker.request('speech.configure', { language: 'en-GB', volume: 300 })
+  await flush()
+  const replacement = t.players.at(-1)
+  assert.equal(original.closed, true)
+  assert.equal(replacement.settings.voice, 'en-GB-HollieNeural')
+  assert.equal(replacement.level, 300)
+  assert.equal(replacement.paused, true)
+  assert.equal(replacement.offset, 0.35)
+  t.emit('SCAN a idle one n=1 locale=zh-Hant')
+  assert.equal(t.players.length, 2)
+  await t.worker.request('speech.configure', { language: 'auto', offlineOnly: true })
+  await flush()
+  assert.equal(t.players.at(-1).settings.language, 'zh-TW')
+  assert.equal(t.players.at(-1).local, true)
+  assert.equal(t.preparations(), 2)
+  await t.worker.deactivate()
+})
 
 test('workspace switch preserves exact position and queue despite missing scans and recreated chat controls', async () => {
   const t = await fixture({ arrival: 'queue' })

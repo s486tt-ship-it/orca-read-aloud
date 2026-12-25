@@ -1,5 +1,22 @@
 import { assert, test } from 'orca/testing'
+import { readFileSync } from 'node:fs'
+import { setImmediate as flush } from 'node:timers/promises'
+import { EDGE_VOICES, interfaceLanguages, languages } from './languages.ts'
+import { VOLUME_MAX } from './volume.mjs'
 import { clean, segments, volumeOf, speakReply } from './speech.mjs'
+
+test('Orca settings expose the same language, voice and gain ranges as the panel', () => {
+  const manifest = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8'))
+  const settings = Object.fromEntries(manifest.contributes.settings.map(item => [item.key, item]))
+  for (const [key, options] of [['language', languages], ['uiLanguage', interfaceLanguages]]) {
+    assert.equal(settings[key].default, 'auto')
+    assert.deepEqual(settings[key].enum, ['auto', ...options.map(item => item.value)])
+    assert.deepEqual(settings[key].enumLabels.slice(1), options.map(item => item.label))
+  }
+  assert.deepEqual(settings.voice.enum, EDGE_VOICES.map(item => item.value))
+  assert.equal(settings.volume.maximum, VOLUME_MAX)
+  assert.equal(settings.volume.default, 100)
+})
 
 test('clean removes code fences and markdown before speaking', () => {
   const text = clean('# 标题\n\n这是 **重点**，见 [文档](https://example.com)。\n\n```js\nconst x = 1\n```\n- 第一项\n- 第二项')
@@ -14,10 +31,12 @@ test('segments split a long reply into speakable chunks of at most 220 character
   assert.deepEqual(segments('   \n  '), [])
 })
 
-test('volume is a 0..200 percentage with 100 as the default', () => {
+test('volume is a 0..300 percentage with 100 as the default', () => {
   assert.equal(volumeOf({ volume: 150 }), 150)
   assert.equal(volumeOf({ volume: 200 }), 200)
-  assert.equal(volumeOf({ volume: 250 }), 200)
+  assert.equal(volumeOf({ volume: 250 }), 250)
+  assert.equal(volumeOf({ volume: 300 }), 300)
+  assert.equal(volumeOf({ volume: 350 }), 300)
   assert.equal(volumeOf({ volume: -5 }), 0)
   assert.equal(volumeOf({}), 100)
   assert.equal(volumeOf({ volume: Number.NaN }), 100)
@@ -26,6 +45,8 @@ test('volume is a 0..200 percentage with 100 as the default', () => {
 test('technical text, mode differences, paragraph pauses and long text survive', () => {
   assert.equal(clean('a < b 且 c > d。List<string>'), 'a < b 且 c > d。List<string>')
   assert.equal(clean('|甲|乙|'), '甲，乙。')
+  assert.equal(clean('|One|Two|', 'smart', 'en-US'), 'One, Two.')
+  assert.equal(clean('See https://example.com here', 'smart', 'en-US'), 'See here')
   assert.equal(clean('|甲|乙|', 'body'), '')
   assert.equal(clean('**原文**', 'full'), '**原文**')
   assert.equal(clean('API', 'code'), 'API')
@@ -52,6 +73,26 @@ test('source lines share a segment without losing operators, indentation or sent
 })
 
 const edge = { volume: 100, provider: 'edge', voice: 'test', rate: 0 }
+test('changing language discards late synthesis and keeps the current level on fallback', async () => {
+  const played = []
+  let completeOld
+  const create = () => ({
+    prepare(_text, cfg) {
+      if (cfg.language === 'en-US') return new Promise(resolve => { completeOld = resolve })
+      return null
+    },
+    async play(_text, file, cfg) { played.push([file, cfg.language, cfg.volume]); return 0 },
+    release() {}, close() {}
+  })
+  const session = speakReply('Sample', { ...edge, language: 'en-US' }, () => {}, () => {}, undefined, create)
+  await flush()
+  session.configure({ ...edge, language: 'ja-JP', voice: 'ja-JP-NanamiNeural', volume: 300 })
+  completeOld('old.mp3')
+  await flush()
+  assert.deepEqual(played, [[undefined, 'ja-JP', 300]])
+  session()
+})
+
 test('a rejected prefetch falls back only for unread segments and releases both engines', async () => {
   const spoken = []
   let closed = 0

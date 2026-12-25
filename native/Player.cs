@@ -35,6 +35,11 @@ static class Player {
     static readonly int size = Marshal.SizeOf(typeof(Header));
     static readonly int flagsOffset = (int)Marshal.OffsetOf(typeof(Header), "Flags");
     static volatile int volume = 100;
+    static int ClampVolume(int value) { return Math.Max(0, Math.Min(300, value)); }
+    static short Scale(short sample, int level) {
+        int value = sample * level / 100;
+        return (short)Math.Max(short.MinValue, Math.Min(short.MaxValue, value));
+    }
     static volatile bool paused, stopped;
     static int seek = -1;
     static void Check(int result) {
@@ -64,10 +69,7 @@ static class Player {
             Length = Math.Min(samples.Length * 2, pcm.Length - offset);
             Buffer.BlockCopy(pcm, offset, samples, 0, Length);
             int level = volume;
-            for (int i = 0; i < Length / 2; i++) {
-                int value = samples[i] * level / 100;
-                samples[i] = (short)Math.Max(short.MinValue, Math.Min(short.MaxValue, value));
-            }
+            for (int i = 0; i < Length / 2; i++) samples[i] = Scale(samples[i], level);
             Marshal.Copy(samples, 0, data, Length / 2);
             Marshal.WriteInt32(header, IntPtr.Size, Length);
             Check(waveOutWrite(device, header, size));
@@ -131,7 +133,36 @@ static class Player {
         }
     }
 
-    static int Segment(string[] fields, ref SpeechSynthesizer synth) {
+    static bool MatchesLanguage(string installed, string requested) {
+        // A Mandarin voice is not a Cantonese substitute.
+        if (requested.StartsWith("zh-", StringComparison.OrdinalIgnoreCase))
+            return String.Equals(installed, requested, StringComparison.OrdinalIgnoreCase);
+        return String.Equals(installed.Split('-')[0], requested.Split('-')[0], StringComparison.OrdinalIgnoreCase);
+    }
+    static bool SelectVoice(SpeechSynthesizer synth, string locale) {
+        var voice = synth.GetInstalledVoices().Where(v => v.Enabled)
+            .Select(v => v.VoiceInfo)
+            .Where(v => MatchesLanguage(v.Culture.Name, locale))
+            .OrderByDescending(v => String.Equals(v.Culture.Name, locale, StringComparison.OrdinalIgnoreCase))
+            .FirstOrDefault();
+        if (voice == null) return false;
+        synth.SelectVoice(voice.Name);
+        return true;
+    }
+    public static int CheckProtocol() {
+        if (ClampVolume(-1) != 0 || ClampVolume(301) != 300 || Scale(8000, ClampVolume(300)) != 24000 ||
+            Scale(-8000, ClampVolume(250)) != -20000 || Scale(12000, 300) != short.MaxValue ||
+            Scale(-12000, 300) != short.MinValue || Scale(30000, 0) != 0) return 1;
+        if (!MatchesLanguage("en-US", "en-GB") || MatchesLanguage("zh-CN", "zh-HK") ||
+            MatchesLanguage("en-US", "ja-JP")) return 1;
+        using (var synth = new SpeechSynthesizer()) {
+            foreach (var voice in synth.GetInstalledVoices().Where(v => v.Enabled))
+                Console.WriteLine("VOICE " + voice.VoiceInfo.Culture.Name);
+        }
+        Console.WriteLine("GAIN 300");
+        return 0;
+    }
+    static int Segment(string[] fields, ref SpeechSynthesizer synth, ref string language) {
         int start = Int32.Parse(fields[1]);
         string value = Encoding.UTF8.GetString(Convert.FromBase64String(fields[3]));
         uint rate = 24000, channels = 1;
@@ -139,11 +170,11 @@ static class Player {
         if (fields[0] == "FILE") {
             pcm = AudioGain.Decode(value, 1, out channels, out rate);
         } else {
-            if (synth == null) {
-                synth = new SpeechSynthesizer();
-                var voice = synth.GetInstalledVoices().FirstOrDefault(v => v.Enabled && v.VoiceInfo.Culture.Name == "zh-CN");
-                if (voice == null) return 12;
-                synth.SelectVoice(voice.VoiceInfo.Name);
+            string locale = fields.Length > 4 ? fields[4] : "zh-CN";
+            if (synth == null) synth = new SpeechSynthesizer();
+            if (language != locale) {
+                if (!SelectVoice(synth, locale)) return 12;
+                language = locale;
             }
             using (var stream = new MemoryStream()) {
                 synth.Rate = Int32.Parse(fields[2]);
@@ -165,7 +196,7 @@ static class Player {
                 string[] fields = line.Split(' ');
                 if (fields.Length < 2) continue;
                 int value;
-                if (fields[0] == "VOL" && Int32.TryParse(fields[1], out value)) volume = Math.Max(0, Math.Min(200, value));
+                if (fields[0] == "VOL" && Int32.TryParse(fields[1], out value)) volume = ClampVolume(value);
                 else if (fields[0] == "PAUSE") paused = fields[1] == "1";
                 else if (fields[0] == "SEEK" && Int32.TryParse(fields[1], out value)) Interlocked.Exchange(ref seek, value);
                 else if (fields[0] == "FILE" || fields[0] == "LOCAL") {
@@ -178,10 +209,11 @@ static class Player {
             jobs.CompleteAdding();
         }) { IsBackground = true }.Start();
         SpeechSynthesizer synth = null;
+        string language = null;
         try {
             foreach (var item in jobs.GetConsumingEnumerable()) {
                 if (stopped) break;
-                int code = Segment(item, ref synth);
+                int code = Segment(item, ref synth, ref language);
                 Console.WriteLine("END " + code);
                 if (code != 0) return code;
             }

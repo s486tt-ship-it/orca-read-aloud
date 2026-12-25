@@ -3,13 +3,17 @@ import { initial, type State } from './protocol'
 
 const playing: State = {
   ...initial, playing: true, message: 'Edge 在线语音', connection: '已连接当前聊天',
-  config: { ...initial.config, rate: 10, volume: 150 },
+  config: { ...initial.config, rate: 10, volume: 300 }, orcaLocale: 'zh-CN',
   playback: { index: 4, count: 16, elapsed: 83, duration: 252, engine: 'edge', paused: false,
     preview: '我们可以从这里开始，先听一听新版本的朗读效果。' }
 }
 export default defineCheck({
   fresh: { requests: { 'speech.get': () => ({ ...initial, connection: '已连接当前聊天' }) } },
   playing: { requests: { 'speech.get': () => playing } },
+  english: { requests: { 'speech.get': () => ({ ...playing, orcaLocale: 'en-GB',
+    playback: { ...playing.playback!, preview: 'A short example of reading aloud in English.' } }) } },
+  japanese: { requests: { 'speech.get': () => ({ ...initial, orcaLocale: 'ja',
+    config: { ...initial.config, language: 'fr-FR' } }) } },
   paused: { requests: { 'speech.get': () => ({ ...playing, queued: 2, playback: { ...playing.playback!, paused: true } }) } },
   away: { requests: { 'speech.get': () => ({ ...initial, suspended: 1, message: '切换项目，朗读已暂停' }) } },
   returned: { requests: { 'speech.get': () => ({ ...playing, suspended: 1, message: '已返回项目，朗读保持暂停',

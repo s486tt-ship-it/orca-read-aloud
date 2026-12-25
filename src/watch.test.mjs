@@ -19,6 +19,7 @@ test('shipped helper emits every stable scan and the monitor requests one new re
   const { monitor, sent, replies, stops, emit } = fixture()
   emit('SCAN sample idle old')
   assert.equal(scans.length, 4)
+  assert.ok(scans.every(scan => scan.endsWith(' locale=en')))
   for (const scan of scans) emit(scan)
   emit(scans[3])
   assert.deepEqual(sent.filter(line => line.startsWith('READ')), ['READ new'])

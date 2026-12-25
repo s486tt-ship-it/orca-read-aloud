@@ -133,6 +133,7 @@ static class AudioGain {
 
     static int Main(string[] args) {
         if (args.Length == 1 && args[0] == "--play") return Player.Run();
+        if (args.Length == 1 && args[0] == "--check-protocol") return Player.CheckProtocol();
         if (args.Length < 3) {
             Console.Error.WriteLine("usage: AudioGain <input> <output> <gain>");
             return 2;

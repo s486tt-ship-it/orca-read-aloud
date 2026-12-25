@@ -115,7 +115,9 @@ export function createAudio(onPosition) {
       const encoded = Buffer.from(file || text, 'utf8').toString('base64')
       const rate = Math.round(config.rate / 5)
       const offset = Math.min(9999, Math.round(fraction * 10000))
-      return player.request([file ? 'FILE' : 'LOCAL', offset, rate, encoded].join(' '))
+      const fields = [file ? 'FILE' : 'LOCAL', offset, rate, encoded]
+      if (!file) fields.push(config.language || 'zh-CN')
+      return player.request(fields.join(' '))
     },
     pause(value) { player?.pause(value) },
     seek(fraction) { player?.send('SEEK ' + Math.round(fraction * 10000)) },

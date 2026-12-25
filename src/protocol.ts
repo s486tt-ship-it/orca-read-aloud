@@ -11,6 +11,7 @@ export type Playback = {
   engine: Config['provider']
 }
 export type State = {
+  orcaLocale?: string
   playing: boolean
   fetching: boolean
   settingsError: boolean
@@ -44,7 +45,7 @@ export const initial: State = {
 
 declare module 'orca' {
   interface PluginRequests {
-    'speech.get': { output: State }
+    'speech.get': { input: { locale: string } | undefined; output: State }
     'speech.configure': { input: Partial<Config>; output: State }
     'speech.start': { input: Source; output: State }
     'speech.control': { input: Control; output: State }

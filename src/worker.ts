@@ -1,5 +1,7 @@
 import type { OrcaWorkerApi } from 'orca/worker'
 import { readClipboard } from './clipboard.mjs'
+import { interfaceLanguages, resolveLanguage, speechOptions } from './languages'
+import { translator } from './messages'
 import { initial, type Source, type State, type Control, type Playback } from './protocol'
 import { normalize, readConfig, safeConfig, type Config } from './settings'
 import { speakReply } from './speech.mjs'
@@ -23,7 +25,7 @@ type Monitor = {
 }
 type Connect = (
   reply: (id: string, text: string, auto: boolean) => void,
-  change: (message: string) => void,
+  change: (message: string, locale?: string) => void,
   stop: (id?: string) => void,
   enabled: boolean,
   fail: (message: string) => void,
@@ -31,7 +33,7 @@ type Connect = (
   projectChange?: (previous: string, current: string) => void
 ) => Monitor
 const results: Record<number, string> = {
-  0: '朗读完成', 2: '播放已中断', 10: '没有可朗读的文字', 11: '没有找到已完成的回复', 12: '没有可用的 Windows 中文语音'
+  0: '朗读完成', 2: '播放已中断', 10: '没有可朗读的文字', 11: '没有找到已完成的回复', 12: '缺少对应的 Windows 语音'
 }
 let cleanup: (() => void) | undefined
 
@@ -47,6 +49,7 @@ export function register(
   type Reader = { job?: Job; queue: Entry[] }
   let saved = start
   let config = start
+  let orcaLocale = ''
   let state: State = { ...initial, config, resumeVolume: start.volume || 100, settingsError: start === safeConfig }
   let monitor: Monitor | undefined
   let disposed = false
@@ -61,10 +64,15 @@ export function register(
   let chatTimer: ReturnType<typeof setTimeout> | undefined
   let previousQueue: Entry[] | undefined
 
+  // Keep the saved 'auto' preference and legacy voice intact when Orca changes its language.
+  function playbackConfig(): Config {
+    const { language, voice } = speechOptions(config, orcaLocale || 'zh-CN')
+    return { ...config, language: language.value, voice: voice.value }
+  }
   function update(patch: Partial<State>) {
     if (disposed) return state
     state = {
-      ...state, ...patch, config, playing: !!focus.job, playback: focus.job?.playback ?? null,
+      ...state, ...patch, config, orcaLocale, playing: !!focus.job, playback: focus.job?.playback ?? null,
       queued: focus.queue.length, suspended: background.size, revision: state.revision + 1,
       resumeVolume: config.volume || state.resumeVolume,
       offlinePending: pendingLocks > 0 || checkingProvider, offlineError
@@ -73,12 +81,13 @@ export function register(
     return state
   }
   function bar(message: string, playing: boolean) {
+    const t = translator(config.uiLanguage, orcaLocale)
     const paused = focus.job?.playback?.paused
     const failed = !playing && !['已停止', '朗读完成', '准备就绪', '切换项目，朗读已暂停'].includes(message)
     void orca.host.call('statusBar.update', {
-      id: 'reader', icon: playing ? 'stop' : 'play', text: playing ? '停止' : '朗读',
+      id: 'reader', icon: playing ? 'stop' : 'play', text: t(playing ? '停止' : '朗读'),
       tone: paused || failed ? 'warning' : playing ? 'accent' : 'neutral',
-      tooltip: playing ? (paused ? '已暂停' : message) + ' · 点击停止 (Ctrl+Alt+R)' : message + ' · 朗读上一条回复 (Ctrl+Alt+R)'
+      tooltip: t(paused ? '已暂停' : message) + ' · ' + t(playing ? '停止' : '朗读上一条回复') + ' (Ctrl+Alt+R)'
     }).catch(() => orca.log('无法更新朗读状态栏'))
   }
   function report(message: string) {
@@ -121,7 +130,7 @@ export function register(
     const job: Job = { cancel: () => {}, id, auto, manualPause: false, playback: null }
     owner.job = job
     report(auto ? '自动朗读中' : '正在朗读')
-    job.cancel = speak(text, config,
+    job.cancel = speak(text, playbackConfig(),
       message => {
         if (focus.job === job && message !== state.message) update({ message })
       },
@@ -231,7 +240,18 @@ export function register(
     if (focus.job || state.fetching) stop()
     else await readLatest()
   })
-  orca.panels.handle('speech.get', () => state)
+  function setLocale(tag: string, fromChat = false) {
+    // UIA only knows Orca's translation family. Keep a more specific panel locale such as en-GB.
+    if (disposed || !tag || tag === orcaLocale || !/^[a-z]{2,3}([-_][a-z0-9]{2,8})*$/i.test(tag)) return
+    if (fromChat && orcaLocale && resolveLanguage(tag, interfaceLanguages) === resolveLanguage(orcaLocale, interfaceLanguages)) return
+    orcaLocale = tag
+    bar(state.message, !!focus.job)
+    apply()
+  }
+  orca.panels.handle('speech.get', input => {
+    if (typeof input?.locale === 'string') setLocale(input.locale)
+    return state
+  })
   orca.panels.handle('speech.stop', stop)
   orca.panels.handle('speech.control', (input: Control) => {
     if (input.action === 'stopAll') {
@@ -258,7 +278,10 @@ export function register(
 
   function apply() {
     if (disposed) return state
+    const previousUI = config.uiLanguage
     config = pendingLocks || checkingProvider || offlineError ? { ...saved, offlineOnly: true } : saved
+    if (config.uiLanguage !== previousUI) bar(state.message, !!focus.job)
+    const playback = playbackConfig()
     monitor?.setAuto(config.autoRead)
     monitor?.setSelection?.(config.selection)
     for (const [key, reader] of background) {
@@ -266,11 +289,11 @@ export function register(
       if ((!config.autoRead && reader.job?.auto) || (!reader.job && !reader.queue.length)) {
         background.delete(key)
         discard(reader)
-      } else reader.job?.cancel.configure?.(config)
+      } else reader.job?.cancel.configure?.(playback)
     }
     if (!config.autoRead || config.arrival !== 'queue') clearQueue()
     if (!config.autoRead && focus.job?.auto) return stop()
-    focus.job?.cancel.configure?.(config)
+    focus.job?.cancel.configure?.(playback)
     return update({})
   }
   // Keep persisted settings separate from an offline request waiting for a host write.
@@ -329,7 +352,8 @@ export function register(
   })
   if (state.settingsError) retry = setTimeout(refresh, 5000)
   if (connect) {
-    monitor = connect(reply, connection => {
+    monitor = connect(reply, (connection, locale) => {
+      if (locale) setLocale(locale, true)
       if (connection !== state.connection) update({ connection })
     }, id => {
       if (id && focus.job?.id !== id) return
@@ -339,6 +363,7 @@ export function register(
       void orca.log('朗读提示：' + message)
     }, undefined, chatChange)
     monitor.setSelection?.(config.selection)
+    if (config.uiLanguage !== 'auto') bar(state.message, !!focus.job)
   }
   return () => {
     disposed = true

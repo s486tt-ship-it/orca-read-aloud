@@ -1,7 +1,12 @@
+import { EDGE_VOICES, interfaceLanguages, languages } from './languages'
+import { clampVolume } from './volume.mjs'
+
 export type Provider = 'edge' | 'local'
 export type Config = {
   autoRead: boolean
   provider: Provider
+  language: string
+  uiLanguage: string
   voice: string
   rate: number
   volume: number
@@ -23,30 +28,18 @@ export const ARRIVALS = [
   { value: 'replace', label: '替换自动朗读' }
 ] as const
 
-export const EDGE_VOICES = [
-  { value: 'zh-CN-XiaoxiaoNeural', label: '晓晓 · 女声（推荐）' },
-  { value: 'zh-CN-XiaoyiNeural', label: '晓伊 · 女声' },
-  { value: 'zh-CN-YunxiNeural', label: '云希 · 男声' },
-  { value: 'zh-CN-YunjianNeural', label: '云健 · 男声' },
-  { value: 'zh-CN-YunyangNeural', label: '云扬 · 男声' },
-  { value: 'zh-CN-liaoning-XiaobeiNeural', label: '晓北 · 东北女声' },
-  { value: 'zh-CN-shaanxi-XiaoniNeural', label: '晓妮 · 陕西女声' }
-]
-
 export const RATES = [-20, -10, 0, 10, 20, 30]
-export const rateLabel = (rate: number) => (rate === 0 ? '正常' : rate > 0 ? `快 ${rate}%` : `慢 ${-rate}%`)
-export const VOLUME_MIN = 0
-export const VOLUME_MAX = 200
-export const VOLUME_STEP = 10
-// The volume is a percentage; 200 is the amplification ceiling.
-export const clampVolume = (value: unknown): number | undefined => {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined
-  return Math.max(VOLUME_MIN, Math.min(VOLUME_MAX, Math.round(value)))
+
+function languageSetting(value: unknown, supported: typeof languages, fallback: string) {
+  if (value === 'auto') return value
+  return supported.find(item => item.value === value)?.value ?? fallback
 }
 
 export const defaults: Config = {
   autoRead: true,
   provider: 'edge',
+  language: 'auto',
+  uiLanguage: 'auto',
   voice: EDGE_VOICES[0].value,
   rate: 0,
   volume: 100,
@@ -62,6 +55,8 @@ export function normalize(stored: Record<string, unknown>, base = defaults): Con
   return {
     autoRead: typeof stored.autoRead === 'boolean' ? stored.autoRead : base.autoRead,
     provider: stored.provider === 'local' || stored.provider === 'edge' ? stored.provider : base.provider,
+    language: languageSetting(stored.language, languages, base.language),
+    uiLanguage: languageSetting(stored.uiLanguage, interfaceLanguages, base.uiLanguage),
     voice: EDGE_VOICES.find(v => v.value === stored.voice)?.value ?? base.voice,
     rate: typeof stored.rate === 'number' && RATES.includes(stored.rate) ? stored.rate : base.rate,
     volume: clampVolume(stored.volume) ?? base.volume,
