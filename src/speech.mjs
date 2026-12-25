@@ -85,6 +85,7 @@ export function speakReply(text, config, status, done, progress, create = create
   let settings = { ...config, volume: volumeOf(config) }
   let online = settings.provider === 'edge' && !settings.offlineOnly
   let player, seekTimer, closed = false, paused = false, parked = false, index = 0, offset = 0
+  let failures = 0
   const durations = parts.map(part => estimate(part, settings.rate))
   let duration = durations.reduce((sum, value) => sum + value, 0)
   let before = 0
@@ -133,15 +134,38 @@ export function speakReply(text, config, status, done, progress, create = create
     player = audio
     report()
     const launch = () => {
-      void run(audio).catch(() => { if (player === audio) finish(2) })
+      void run(audio).catch(() => { if (player === audio) recover() })
     }
     if (dragging) seekTimer = setTimeout(launch, 120)
     else launch()
   }
   function fallback() {
     online = false
+    failures = 0
     status('在线异常，已切换本地语音')
     start(index, offset)
+  }
+  function waitForRetry() {
+    if (closed) return
+    const previous = player
+    player = undefined
+    previous?.close()
+    paused = true
+    status('播放中断，请点继续')
+    report()
+  }
+  function recover() {
+    if (closed || parked) return
+    // The native player can disappear during a segment. Recreate only the
+    // current segment so completed text is never replayed after a short outage.
+    if (failures < 2) {
+      failures++
+      status('朗读暂时中断，正在重试')
+      start(index, offset)
+      return
+    }
+    if (online) return fallback()
+    waitForRetry()
   }
   async function run(audio) {
     const current = () => !closed && player === audio
@@ -171,8 +195,9 @@ export function speakReply(text, config, status, done, progress, create = create
       const code = await playing
       audio.release(file)
       if (!current()) return
-      if (code !== 0) return online ? fallback() : finish(code)
+      if (code !== 0) return code === 2 ? recover() : (online ? fallback() : finish(code))
       if (index + 1 === parts.length) return finish(0)
+      failures = 0
       before += durations[index++]
       offset = 0
       report()
@@ -198,6 +223,10 @@ export function speakReply(text, config, status, done, progress, create = create
       paused = action === 'pause'
       if (parked && !paused) {
         parked = false
+        return start(index, offset)
+      }
+      if (!paused && !player) {
+        failures = 0
         return start(index, offset)
       }
       player?.pause(paused)

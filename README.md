@@ -4,7 +4,7 @@
 
 **Read Aloud** is a text-to-speech (TTS) plugin for Orca on Windows. Listen to AI replies with Edge TTS or offline Windows voices, skip code blocks, and resume where you left off in each workspace.
 
-[安装](#安装) · [English quick start](#english-quick-start) · [Orca 社区目录](https://onorca.dev/plugins/s486tt-ship-it/orca-read-aloud/) · [最新版本](https://github.com/s486tt-ship-it/orca-read-aloud/releases/latest) · [反馈问题](https://github.com/s486tt-ship-it/orca-read-aloud/issues)
+[插件中心安装](#从-orca-插件中心安装) · [手动安装](#手动安装) · [English quick start](#english-quick-start) · [Orca 社区目录](https://onorca.dev/plugins/s486tt-ship-it/orca-read-aloud/) · [最新版本](https://github.com/s486tt-ship-it/orca-read-aloud/releases/latest) · [反馈问题](https://github.com/s486tt-ship-it/orca-read-aloud/issues)
 
 <p align="center">
   <img src="docs/assets/cover.webp" width="560" alt="Orca Read Aloud 朗读插件，按 Ctrl+Alt+R 朗读上一条回复或停止播放">
@@ -16,22 +16,48 @@
 
 **默认开启自动朗读和 Edge 在线语音。** 在线合成会把要朗读的文字分段发送给微软。需要全程在本机处理时，请在打开新对话前，先到右侧「朗读」面板开启「仅允许离线朗读」。
 
-在 PowerShell 中运行以下命令，Orca 会从 GitHub 获取最新版本标签。
+### 从 Orca 插件中心安装
+
+1. 打开 Orca 的 **设置 → 插件**，确认「插件系统」已开启，切到「全部」。
+2. 在「搜索插件」中粘贴完整插件 ID **`s486tt-ship-it.read-aloud`**。如果搜不到，点「刷新目录」，也可以搜索「朗读」。
+3. 打开「朗读」，核对发布者为 `s486tt-ship-it`，点击「安装」。阅读权限提示，确认后点「安装并启用」。
+
+已经从插件中心安装过的用户，可以在「设置 → 插件 → 更新」中找到「朗读」并点击「更新」。
+
+### 手动安装
+
+**从 GitHub 安装**
+
+1. 打开 **设置 → 插件 → 添加插件 → 从 Git URL…**。
+2. 在「仓库 URL」中粘贴 `https://github.com/s486tt-ship-it/orca-read-aloud`。Orca 会选取最新版本。要指定 3.9.1，可直接粘贴 `https://github.com/s486tt-ship-it/orca-read-aloud/releases/tag/v3.9.1`。
+3. 核对版本和发布者，点「继续」，按提示确认权限并启用插件。
+
+**从 ZIP 压缩包安装**
+
+1. 打开 [3.9.1 发布页](https://github.com/s486tt-ship-it/orca-read-aloud/releases/tag/v3.9.1)，在 **Assets** 下下载 **Source code (zip)** 并解压。
+2. 打开 **设置 → 插件 → 添加插件 → 从文件夹…**，选择直接包含 `orca-plugin.json` 的文件夹，通常是 `orca-read-aloud-3.9.1`。
+3. 确认文件夹路径和权限，按提示安装并启用。以后升级时，下载新版本并用新解压的文件夹重复以上步骤。
+
+**使用 PowerShell 安装**
+
+在 PowerShell 里运行以下命令，Orca 会从 GitHub 获取最新版本标签。
 
 ~~~powershell
 orca plugin install s486tt-ship-it/orca-read-aloud
 ~~~
 
-1. 核对发布者 `s486tt-ship-it` 和权限。如果 Orca 返回 `approval_required`，请阅读说明，同意后执行它给出的带 `--approve` 的完整命令。
-2. 打开右侧「朗读」，按下表选好语音，点「试听音色」。
-3. 在有已完成回复的聊天里按 **Ctrl + Alt + R**。再按一次停止。
+如果 Orca 返回 `approval_required`，核对发布者 `s486tt-ship-it` 和权限，同意后执行它给出的带 `--approve` 的完整命令。通过 GitHub 安装后，可运行 `orca plugin update s486tt-ship-it.read-aloud` 更新。
+
+### 安装后试听
+
+打开右侧「朗读」面板，按下表准备语音，选好「朗读语言」，点「试听音色」。听到样例后，在已有回复的聊天里按 **Ctrl + Alt + R** 朗读上一条回复，再按一次停止。
 
 | 语音 | 需要准备 | 适合的场景 |
 | --- | --- | --- |
 | Edge 在线语音 | Python 3 和 `python -m pip install edge-tts` | 想用晓晓、云希等自然音色，或经常切换语种 |
 | Windows 离线文字转语音 | 安装对应的 Windows 语音，打开「仅允许离线朗读」 | 离线工作或希望文字只在本机合成。仅用本地语音时可跳过 Python |
 
-从 3.6.3 升级时，Orca 会请求新增的工作区读取权限，用来识别项目切换并恢复进度。原有设置和快捷键可继续使用。通过上述命令安装的用户可运行 `orca plugin update s486tt-ship-it.read-aloud` 更新。
+从 3.6.3 升级时，Orca 会请求新增的工作区读取权限，用来识别项目切换并恢复进度。原有设置和快捷键可继续使用。
 
 ## 怎么听最方便
 
@@ -79,6 +105,10 @@ orca plugin install s486tt-ship-it/orca-read-aloud
 
 Windows 本地合成使用 System.Speech。请安装它能识别的对应语音，并检查「朗读语言」。中文需匹配具体地区，其他语言可使用同语种的其他地区语音。Edge 在线合成或播放失败时，也会从未完成的位置尝试本地语音。
 
+**读到一半中断，怎么接着听？**
+
+3.9.1 会从当前段最近的播放位置自动重试两次。如果面板提示「播放中断，请点继续」，等音频设备恢复后，在「朗读」面板点 **继续**。此时按 **Ctrl + Alt + R** 或点状态栏的「停止」会结束本次朗读并清除断点。
+
 **小喇叭或划词朗读没有反应怎么办？**
 
 先点「试听音色」确认语音可用。再把 Orca 切到前台，让目标回复和工具栏滚动到可见区域。选区朗读需从聊天区内开始拖选。Orca 的界面结构、虚拟列表和很快结束的回复都可能影响自动检测，可用快捷键重试。
@@ -105,9 +135,15 @@ Windows 本地合成使用 System.Speech。请安装它能识别的对应语音�
 
 Read Aloud is an Orca plugin for 64-bit Windows. It reads completed AI responses, selected chat text and pasted articles. The default mode skips fenced code blocks. Choose **Code** to keep code and URLs.
 
-1. Install Git and use Orca 1.4.248 or later with .NET Framework 4.x. Run `orca plugin install s486tt-ship-it/orca-read-aloud` in PowerShell. Review the publisher and requested access, then follow Orca’s approval prompt. On first launch, the plugin builds two helpers locally from C# source.
-2. Open **朗读** in the sidebar. **Auto-read replies** and **Edge TTS** are on by default. Edge sends the text to Microsoft and requires Python 3 with `edge-tts`. For local synthesis, install a matching Windows voice and turn on **Offline only** before starting a chat.
-3. Pick a **Reading language** and click **Preview voice**. Press **Ctrl + Alt + R** to read the last reply or stop. Hold **Ctrl** and drag across chat text to read just the selection.
+Use Orca 1.4.248 or later with Git and .NET Framework 4.x. On first launch, the plugin builds two helpers locally from C# source.
+
+- **Plugin center** — Open **Settings → Plugins → All**, search for `s486tt-ship-it.read-aloud` and select **朗读** by `s486tt-ship-it`. Click **Install**, review the permissions and select **Install and enable**.
+- **Manual install** — Run `orca plugin install s486tt-ship-it/orca-read-aloud` in PowerShell and follow Orca’s approval prompt. You can also extract **Source code (zip)** from the [3.9.1 release](https://github.com/s486tt-ship-it/orca-read-aloud/releases/tag/v3.9.1). In **Settings → Plugins → Add plugin → From folder…**, select the folder containing `orca-plugin.json` and approve the installation.
+
+After installation, check your voice settings and try playback.
+
+1. Open **朗读** in the sidebar. **Auto-read replies** and **Edge TTS** are on by default. Edge sends the text to Microsoft and requires Python 3 with `edge-tts`. For local synthesis, install a matching Windows voice and turn on **Offline only** before starting a chat.
+2. Pick a **Reading language** and click **Preview voice**. Press **Ctrl + Alt + R** to read the last reply or stop. Hold **Ctrl** and drag across chat text to read just the selection.
 
 The panel and voice can use different languages. Pick from 63 Edge voices across 29 locales, including Mandarin, Cantonese, English and Japanese. Switching workspaces pauses playback. Returning resumes it unless you paused manually.
 

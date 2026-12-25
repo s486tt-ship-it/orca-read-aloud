@@ -198,6 +198,27 @@ test('workspace controls expose suspension and keep the current transport and of
   await view.unmount()
 })
 
+test('the panel keeps the interrupted position available through Resume', async () => {
+  const actions: string[] = []
+  const active = { ...initial, playing: true, message: '播放中断，请点继续',
+    playback: { index: 1, count: 4, elapsed: 25, duration: 80, paused: true, preview: '断点段落', engine: defaults.provider } }
+  const host = mockHost({ requests: {
+    'speech.get': () => active,
+    'speech.control': input => {
+      actions.push(input.action)
+      active.playback.paused = false
+      active.message = '正在朗读'
+      return { ...active, playback: { ...active.playback } }
+    }
+  } })
+  const view = await mount(panel, { locale: 'zh-CN', host, theme: 'dark' })
+  assert.equal(view.find({ role: 'status' })?.text, '播放中断，请点继续')
+  await view.press({ text: '继续' })
+  assert.deepEqual(actions, ['resume'])
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
 test('a failed offline write can be retried and a reopened panel restores the last nonzero volume', async () => {
   const current = { ...initial, offlineError: true, resumeVolume: 130, config: { ...defaults, offlineOnly: true, volume: 0 } }
   const writes: unknown[] = []

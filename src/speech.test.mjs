@@ -195,3 +195,63 @@ test('navigation creates a fresh player and preserves seek before playback start
   assert.ok(pendingOffset > 0)
   delayedSession()
 })
+
+test('a player interruption retries the current segment from the last known position', async () => {
+  const attempts = []
+  let created = 0
+  const create = onPosition => {
+    const attempt = created++
+    return {
+      play(text, file, cfg, offset) {
+        attempts.push({ attempt, text, offset })
+        if (attempt === 0) {
+          onPosition(5, 10)
+          return Promise.resolve(2)
+        }
+        return Promise.resolve(0)
+      },
+      release() {},
+      close() {}
+    }
+  }
+  let result
+  speakReply('这一段在播放器短暂中断后应从原位置继续。', { ...edge, provider: 'local' }, () => {}, code => { result = code }, undefined, create)
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(result, 0)
+  assert.equal(attempts.length, 2)
+  assert.equal(attempts[0].offset, 0)
+  assert.ok(attempts[1].offset >= 0.49 && attempts[1].offset <= 0.51)
+})
+
+test('a persistent player outage keeps the position available for Resume', async () => {
+  const attempts = []
+  let created = 0
+  let snapshot
+  const create = onPosition => {
+    const attempt = created++
+    return {
+      play(text, file, cfg, offset) {
+        attempts.push({ attempt, text, offset })
+        if (attempt < 3) {
+          if (attempt === 0) onPosition(4, 10)
+          return Promise.resolve(2)
+        }
+        return Promise.resolve(0)
+      },
+      release() {},
+      close() {}
+    }
+  }
+  let result
+  const session = speakReply('服务恢复后从断点继续。', { ...edge, provider: 'local' }, () => {}, code => { result = code }, value => { snapshot = value }, create)
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(result, undefined)
+  assert.equal(snapshot.paused, true)
+  assert.equal(snapshot.elapsed, snapshot.duration * 0.4)
+  session.control({ action: 'resume' })
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(result, 0)
+  assert.equal(attempts.length, 4)
+  assert.ok(attempts[3].offset >= 0.39 && attempts[3].offset <= 0.41)
+  session()
+})

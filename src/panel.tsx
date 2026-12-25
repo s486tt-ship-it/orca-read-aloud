@@ -134,7 +134,9 @@ export default function Panel() {
   const busy = playing || fetching
   const local = config.offlineOnly || config.provider === 'local'
   const paused = playback?.paused
-  const status = paused ? '已暂停' : message === '切换项目，朗读已暂停' ? '进度已保留' : message
+  const status = paused && message !== '播放中断，请点继续'
+    ? '已暂停'
+    : message === '切换项目，朗读已暂停' ? '进度已保留' : message
   const muted = config.volume === 0
   const restore = previousVolume || current.resumeVolume
   return (

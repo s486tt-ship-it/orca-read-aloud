@@ -110,7 +110,7 @@ export function register(
     void orca.host.call('statusBar.update', {
       id: 'reader', icon: playing ? 'stop' : 'play', text: t(playing ? '停止' : '朗读'),
       tone: paused || failed ? 'warning' : playing ? 'accent' : 'neutral',
-      tooltip: t(paused ? '已暂停' : message) + ' · ' + t(playing ? '停止' : '朗读上一条回复') + ' (Ctrl+Alt+R)'
+      tooltip: t(paused && message !== '播放中断，请点继续' ? '已暂停' : message) + ' · ' + t(playing ? '停止' : '朗读上一条回复') + ' (Ctrl+Alt+R)'
     }).catch(() => orca.log('无法更新朗读状态栏'))
   }
   function report(message: string) {
