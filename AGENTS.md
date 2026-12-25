@@ -1,10 +1,11 @@
 # 中文朗读插件
 
-开工先读本文件、docs/大纲.md、docs/记录.md 和 docs/CHANGELOG.md。项目使用 Windows PowerShell，源码使用 UTF-8。保留旧设置和快捷键，日志不得写入朗读正文。更新原生协议时同时更新两端、随附 EXE 和回归测试。
+开工先读本文件、docs/大纲.md、docs/记录.md 和 docs/CHANGELOG.md。项目使用 Windows PowerShell，源码使用 UTF-8。保留旧设置和快捷键，日志不得写入朗读正文。更新原生协议时同时更新两端、重建两个本地 EXE 并回归测试。Orca 社区目录要求发布标签仅包含源码和允许的图片资源，两个 EXE 由插件在 Windows 本机编译。
 
 在项目根目录运行以下命令。
 
-- 编译原生工具用 native/build.ps1。文件被占用时用独立输出目录参数 -OutputDir .orca/build。
+- 手动编译原生工具用 native/build.ps1 -OutputDir .orca/build。运行时编译和手动构建共用 native/targets.json。
+- 发布前用 git ls-files --stage 检查暂存的文件类型，在干净副本运行静音验收，确认从源码生成并复用两个助手。
 - 类型检查用 npm.cmd exec --package typescript@5.9.3 -- tsc --noEmit。
 - 依次运行 orca plugin validate .、orca plugin test . 和 orca plugin check .。
 - 原生静音验收用 node native/check.mjs。加 --edge 会将固定样例发往微软，验证在线合成。

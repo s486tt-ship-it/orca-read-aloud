@@ -1,6 +1,6 @@
 import { defaults, type Config } from './settings'
 
-export type Control = { action: 'pause' | 'resume' | 'previous' | 'next' | 'restart' | 'seek' | 'skip' | 'clearQueue' | 'stopAll'; value?: number }
+export type Control = { action: 'pause' | 'resume' | 'previous' | 'next' | 'restart' | 'seek' | 'skip' | 'nextReply' | 'clearQueue' | 'stopAll'; value?: number }
 export type Playback = {
   index: number
   count: number
@@ -12,9 +12,12 @@ export type Playback = {
 }
 export type State = {
   orcaLocale?: string
+  syncSettings?: boolean
+  syncError?: boolean
   playing: boolean
   fetching: boolean
   settingsError: boolean
+  voiceStorageError: boolean
   offlinePending: boolean
   offlineError: boolean
   suspended: number
@@ -31,6 +34,7 @@ export const initial: State = {
   playing: false,
   fetching: false,
   settingsError: false,
+  voiceStorageError: false,
   offlinePending: false,
   offlineError: false,
   suspended: 0,
@@ -46,6 +50,7 @@ export const initial: State = {
 declare module 'orca' {
   interface PluginRequests {
     'speech.get': { input: { locale: string } | undefined; output: State }
+    'speech.syncSettings': { input: { enabled: boolean }; output: State }
     'speech.configure': { input: Partial<Config>; output: State }
     'speech.start': { input: Source; output: State }
     'speech.control': { input: Control; output: State }

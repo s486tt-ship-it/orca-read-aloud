@@ -1,9 +1,16 @@
-import { interfaceLanguages, resolveLanguage } from './languages'
+import { interfaceLanguages, resolveLanguage } from './languages.ts'
 
 // The original Simplified Chinese labels also serve as keys for worker status messages.
 const locales = ['zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'de-DE', 'es-ES', 'fr-FR', 'pt-BR', 'ru-RU', 'tr-TR']
 type Row = [tw: string, en: string, ja: string, ko: string, de: string, es: string, fr: string, pt: string, ru: string, tr: string]
 const messages: Record<string, Row> = {
+  '插件设置页跟随 Orca 语言': ['外掛設定頁跟隨 Orca 語言', 'Use Orca’s language in plugin settings', 'プラグイン設定を Orca の言語に合わせる', '플러그인 설정에 Orca 언어 사용', 'Plugin-Einstellungen in Orcas Sprache', 'Usar el idioma de Orca en los ajustes del complemento', 'Utiliser la langue d’Orca dans les réglages de l’extension', 'Usar o idioma do Orca nas configurações do plugin', 'Язык Orca в настройках плагина', 'Eklenti ayarlarında Orca dilini kullan'],
+  '开发版会在朗读空闲时更新 orca-plugin.json 并重载插件。': ['開發版會在朗讀閒置時更新 orca-plugin.json 並重新載入外掛。', 'When idle, the development version updates orca-plugin.json and reloads the plugin.', '開発版は読み上げがないときに orca-plugin.json を更新し、プラグインを再読み込みします。', '개발 버전은 대기 중에 orca-plugin.json을 업데이트하고 플러그인을 다시 로드합니다.', 'Die Entwicklungsversion aktualisiert in Ruhe orca-plugin.json und lädt das Plugin neu.', 'Cuando no está leyendo, la versión de desarrollo actualiza orca-plugin.json y vuelve a cargar el complemento.', 'Au repos, la version de développement met à jour orca-plugin.json et recharge l’extension.', 'Quando ociosa, a versão de desenvolvimento atualiza orca-plugin.json e recarrega o plugin.', 'В режиме ожидания версия для разработки обновит orca-plugin.json и перезагрузит плагин.', 'Geliştirme sürümü boştayken orca-plugin.json dosyasını günceller ve eklentiyi yeniden yükler.'],
+  '同步失败，请检查清单后重新开启。': ['同步失敗，請檢查清單後重新開啟。', 'Sync failed. Check the manifest and re-enable sync.', '同期に失敗しました。マニフェストを確認し、もう一度有効にしてください。', '동기화 실패. 매니페스트를 확인한 후 다시 켜세요.', 'Synchronisierung fehlgeschlagen. Manifest prüfen und erneut aktivieren.', 'Error de sincronización. Revisa el manifiesto y vuelve a activarla.', 'Échec de synchronisation. Vérifiez le manifeste et réactivez la synchronisation.', 'Falha ao sincronizar. Confira o manifesto e reative a sincronização.', 'Сбой синхронизации. Проверьте манифест и включите снова.', 'Eşitleme başarısız. Bildirimi kontrol edip yeniden açın.'],
+  '在 Windows 上自动朗读 Orca 的 AI 回复或选中文字。支持 Edge 在线语音、Windows 离线文字转语音和跨工作区续播。': ['在 Windows 上自動朗讀 Orca 的 AI 回覆或選取的文字。支援 Edge 線上語音、Windows 離線語音和跨工作區續播。', 'Read Orca AI replies and selected text aloud on Windows. Use Edge TTS or offline Windows voices and resume across workspaces.', 'Windows で Orca の AI の返信や選択したテキストを読み上げます。Edge のオンライン音声と Windows のオフライン音声に対応し、ワークスペースに戻ると再生を再開します。', 'Windows에서 Orca AI 답변과 선택한 텍스트를 읽어 줍니다. Edge 온라인 음성 또는 Windows 오프라인 음성을 사용하고 작업 공간별로 이어 들을 수 있습니다.', 'Orca-Antworten und markierten Text mit Edge oder offline unter Windows vorlesen. Beim Wechsel zurück in den Arbeitsbereich geht es an derselben Stelle weiter.', 'Escucha las respuestas de Orca y el texto seleccionado con Edge o sin conexión en Windows. Retoma la lectura al volver a tu espacio de trabajo.', 'Écoutez les réponses d’Orca et le texte sélectionné avec Edge ou hors ligne sous Windows. Reprenez la lecture en revenant dans votre espace de travail.', 'Ouça respostas do Orca e textos selecionados com o Edge ou offline no Windows. Retome a leitura ao voltar ao espaço de trabalho.', 'Слушайте ответы Orca и выделенный текст с помощью Edge или автономных голосов Windows. При возвращении в рабочую область чтение продолжится.', 'Orca yanıtlarını ve seçili metni Edge ile veya Windows’ta çevrimdışı dinleyin. Çalışma alanına döndüğünüzde kaldığınız yerden devam edin.'],
+  '音色按语言分别记忆。': ['各語言的聲音會分別儲存。', 'Voice preferences are saved per language.', '言語ごとに音声を記憶します。', '언어별로 음성을 저장합니다.', 'Die Stimme wird für jede Sprache gespeichert.', 'La voz se guarda para cada idioma.', 'La voix est mémorisée pour chaque langue.', 'A voz é salva para cada idioma.', 'Голос сохраняется отдельно для каждого языка.', 'Ses tercihi her dil için ayrı kaydedilir.'],
+  '音色仅在本次运行中记忆。': ['聲音偏好僅於本次執行期間有效。', 'Voice preferences are available for this session only.', '音声の設定は今回のみ有効です。', '이번 세션에서만 음성을 기억합니다.', 'Stimmen werden nur für diese Sitzung gespeichert.', 'Las voces solo se recordarán durante esta sesión.', 'Les voix sont mémorisées pour cette session uniquement.', 'As vozes serão lembradas apenas nesta sessão.', 'Голоса запоминаются только на время сеанса.', 'Sesler yalnızca bu oturumda hatırlanır.'],
+  '下一条回复': ['下一則回覆', 'Next reply', '次の返信', '다음 답변', 'Nächste Antwort', 'Siguiente respuesta', 'Réponse suivante', 'Próxima resposta', 'Следующий ответ', 'Sonraki yanıt'],
   '朗读': ['朗讀', 'Read Aloud', '読み上げ', '읽어주기', 'Vorlesen', 'Leer en voz alta', 'Lecture à voix haute', 'Ler em voz alta', 'Чтение вслух', 'Sesli oku'],
   '跟随 Orca': ['跟隨 Orca', 'Follow Orca', 'Orca に合わせる', 'Orca 따르기', 'Wie Orca', 'Como Orca', 'Comme Orca', 'Seguir Orca', 'Как в Orca', 'Orca dili'],
   '朗读语言': ['朗讀語言', 'Reading language', '読み上げ言語', '읽기 언어', 'Vorlesesprache', 'Idioma de lectura', 'Langue de lecture', 'Idioma de leitura', 'Язык чтения', 'Okuma dili'],
@@ -101,8 +108,11 @@ const messages: Record<string, Row> = {
   '保存失败，本次仍仅在本机朗读。': ['儲存失敗，本次仍僅在本機朗讀。', 'Save failed. Staying offline.', '保存失敗。オフラインを維持します。', '저장 실패. 오프라인 유지.', 'Speichern fehlgeschlagen. Bleibt offline.', 'Error al guardar. Sigue sin conexión.', 'Échec de sauvegarde. Mode hors ligne maintenu.', 'Falha ao salvar. Continua offline.', 'Ошибка сохранения. Режим офлайн.', 'Kaydedilemedi. Çevrimdışı kalacak.'],
 }
 
+export function interfaceLocale(preference: string, locale: string) {
+  return resolveLanguage(preference === 'auto' ? locale : preference, interfaceLanguages).value
+}
+
 export function translator(preference: string, locale: string) {
-  const tag = preference === 'auto' ? locale : preference
-  const index = locales.indexOf(resolveLanguage(tag, interfaceLanguages).value)
+  const index = locales.indexOf(interfaceLocale(preference, locale))
   return (source: string) => messages[source]?.[index] ?? source
 }

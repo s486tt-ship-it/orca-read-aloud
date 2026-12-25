@@ -1,17 +1,21 @@
 import { assert, test } from 'orca/testing'
 import { readFileSync } from 'node:fs'
 import { setImmediate as flush } from 'node:timers/promises'
-import { EDGE_VOICES, interfaceLanguages, languages } from './languages.ts'
+import { EDGE_VOICES, interfaceLanguages, languageLabel, languages } from './languages.ts'
+import { translator } from './messages.ts'
 import { VOLUME_MAX } from './volume.mjs'
 import { clean, segments, volumeOf, speakReply } from './speech.mjs'
 
 test('Orca settings expose the same language, voice and gain ranges as the panel', () => {
   const manifest = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8'))
+  const ui = interfaceLanguages.find(item => translator('auto', item.value)('朗读') === manifest.name)
+  assert.ok(ui)
   const settings = Object.fromEntries(manifest.contributes.settings.map(item => [item.key, item]))
   for (const [key, options] of [['language', languages], ['uiLanguage', interfaceLanguages]]) {
     assert.equal(settings[key].default, 'auto')
     assert.deepEqual(settings[key].enum, ['auto', ...options.map(item => item.value)])
-    assert.deepEqual(settings[key].enumLabels.slice(1), options.map(item => item.label))
+    assert.equal(settings[key].enumLabels[0], translator('auto', ui.value)('跟随 Orca'))
+    assert.deepEqual(settings[key].enumLabels.slice(1), options.map(item => languageLabel(item, ui.value)))
   }
   assert.deepEqual(settings.voice.enum, EDGE_VOICES.map(item => item.value))
   assert.equal(settings.volume.maximum, VOLUME_MAX)

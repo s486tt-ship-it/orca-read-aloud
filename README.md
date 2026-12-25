@@ -1,89 +1,131 @@
-# 朗读 · Read Aloud 3.8.0
+# Orca 朗读插件 · Read Aloud for Windows
 
-Windows 桌面版 Orca 的多语言朗读插件。打开右侧「朗读 · Read Aloud」面板即可使用。朗读语言和面板界面语言默认跟随 Orca，可分别调整。
+一边看代码，一边听 Orca 读出 AI 的解释。回复生成完就能自动朗读，遇到大段代码会默认跳过。只想听其中几句？按住 **Ctrl** 在聊天里拖选，松开鼠标就能听。切换项目时朗读会暂停，回来后从刚才的位置接着读。
 
-Open **Read Aloud** in the right sidebar. **Reading language** selects the voice and preview language. **Advanced → Panel language** changes the controls. Both follow Orca by default. Press **Ctrl+Alt+R** to read the last reply or stop. Edge sends text to Microsoft. For local playback, install a matching Windows voice and turn on **Offline only**.
+**Read Aloud** is a text-to-speech (TTS) plugin for Orca on Windows. Listen to AI replies with Edge TTS or offline Windows voices, skip code blocks, and resume where you left off in each workspace.
 
-Orca 请求工作区读取权限时，插件用工作区标识匹配播放位置。切换项目时暂停当前朗读，在另一个项目也可以独立播放。切回后自动续播，手动暂停过的内容需要点「继续」。
+[安装](#安装) · [English quick start](#english-quick-start) · [Orca 社区目录](https://onorca.dev/plugins/s486tt-ship-it/orca-read-aloud/) · [最新版本](https://github.com/s486tt-ship-it/orca-read-aloud/releases/latest) · [反馈问题](https://github.com/s486tt-ship-it/orca-read-aloud/issues)
 
-## 功能
+<p align="center">
+  <img src="docs/assets/cover.webp" width="560" alt="Orca Read Aloud 朗读插件，按 Ctrl+Alt+R 朗读上一条回复或停止播放">
+</p>
 
-- 自动朗读当前聊天的新回复，并保证同一回复只朗读一次
-- 29 个朗读语言及地区选项，63 个 Edge 在线音色，11 种面板语言。Windows 本地语音支持离线锁定和在线失败回退
-- 回复工具栏播放按钮、暂停、继续、切段、快进快退、进度定位和实时音量
-- 智能、正文、编程、完整四种文本清理模式
-- 音量 0%–300%，支持静音、恢复和试听音色
-- Ctrl+鼠标选中聊天文字后直接朗读
-- 切换 Orca 项目时暂停当前朗读，切回原项目后从原进度继续
+## 安装
 
-## 开源协议
+需要 **64 位 Windows**、Orca 桌面版 1.4.248 或更新版本、Git 和 .NET Framework 4.x。首次启动时，插件用系统的 C# 编译器在本机生成两个辅助程序，之后会复用它们。
 
-本项目采用 [MIT License](LICENSE)。
+**默认开启自动朗读和 Edge 在线语音。** 在线合成会把要朗读的文字分段发送给微软。需要全程在本机处理时，请在打开新对话前，先到右侧「朗读」面板开启「仅允许离线朗读」。
 
-## 项目链接
-
-- GitHub: https://github.com/s486tt-ship-it/orca-read-aloud
-- Orca 社区插件目录: 预计提交至 Orca Community Plugins
-
-## 直接使用
-
-- **选择语言**　「朗读语言」自动匹配 Orca 的界面语言。可单独指定英语、日语、粤语等，Edge 音色列表和试听样例会随之切换。切回「跟随 Orca」可恢复自动匹配。更换语言只改变发音，朗读原文。没有完全匹配的地区时优先使用同语言的默认地区，未收录的语言回退到英语。
-- **更换面板语言**　「高级设置 → 界面语言」控制面板与状态栏，支持简体中文、繁体中文、英语、日语、韩语、德语、西班牙语、法语、葡萄牙语、俄语和土耳其语。Orca 自身的插件设置和命令使用中英双语标题。
-- **听聊天回复**　「朗读回复」默认开启。当前聊天出现新回复时，等生成完成后朗读一次。快捷键 Ctrl+Alt+R、状态栏「朗读」和面板「朗读上一条回复」都可以手动播放最近一条。再次按快捷键可停止播放或取消正在获取的请求。
-- **指定一条回复**　Orca 在前台且回复的工具栏完整可见时，点击时间旁的小喇叭播放该条，再点一次停止。
-- **只读选区**　在聊天区按住 Ctrl，用鼠标左键拖选文字，松开即可切换到选中的片段。可以在「高级设置」单独关闭。面板输入框中的选区不会触发。
-- **读自定义内容**　在「朗读文字」中输入，或者点「一键粘贴」覆盖现有文字。点「朗读文字」开始，长文自动分段。点「清空」可清除面板草稿。
-- **控制播放**　播放时可以暂停、继续、切换段落、从头播放、前后移动 10 秒，或拖动进度条定位。当前段采用播放器报告的时长，未合成的段落按字数和语速估算，跨段定位和剩余时间会随合成进度校正。
-- **音量和音色**　音量 0%–300%，默认 100%。播放时可实时调整、静音、恢复和重置。放大超过 100% 时峰值可能失真。点「试听音色」可测试当前语音。切换朗读语言或在线音色时，按当前段内比例重新合成并保留暂停状态。语速更改从后续合成段开始生效。
-- **收到其他回复**　「高级设置」中可选跳过、排队朗读或替换当前自动朗读。默认跳过。手动操作优先。切换工作区会保留队列，在同一个工作区换聊天时清空原队列。
-- **切换工作区**　面板显示当前工作区的播放内容和其他工作区暂停的数量。「停止」和快捷键作用于当前工作区。「全部停止」同时清除其他工作区的播放位置和队列。点击当前段旁的展开图标可以查看整段。
-
-## 朗读模式
-
-| 模式 | 处理方式 |
-| --- | --- |
-| 智能 | 去除常用 Markdown、代码块和网址，保留链接标题与表格内容，拆读常用缩写 |
-| 正文 | 进一步略过表格，适合长篇文章 |
-| 编程 | 保留代码块内容、原始缩写和网址 |
-| 完整 | 按原文分段，保留 Markdown 标记 |
-
-## 依赖与隐私
-
-- 默认使用 Edge 在线语音，朗读内容会分段发送至微软语音服务，包括选区、输入框文字和自动朗读的回复。需要 Python 3 和 edge_tts。网络、合成或播放失败时，插件自动从未完成的位置尝试同语言的 Windows 语音。
-- 选择 Windows 本地语音，或在主面板开启「仅允许离线朗读」，即可在本机合成。需要安装 Windows System.Speech 可用的目标语音。优先匹配所选地区，中文各地区精确匹配，其他语言可使用同语言的其他地区语音。缺少匹配语音时面板会提示。离线限制对所有工作区立即生效，保存失败时本次运行继续保持离线，可点「重试保存」。首次读取配置失败时，仅允许离线手动播放，随后自动重试。
-- 工作区读取权限用于接收焦点变化和移除通知。播放进度和队列只保留在本次插件运行期间。另一工作区开始播放时释放原音频设备，切回后按段内比例重新合成并定位。在线语音恢复时可能重新请求当前段。
-- 用户设置由 Orca 保存。正文、队列与进度只在运行期间使用。在线合成通过标准输入传递文字，分段音频临时存放在系统临时目录，完成或取消后清理。「一键粘贴」调用 Windows PowerShell 的 Get-Clipboard。选中朗读使用 UI Automation。
-- 插件以当前 Windows 账户运行 Node.js 与原生辅助进程，可在「设置 → 插件」中禁用。Orca 界面结构变化、回复过快、虚拟列表移除消息等情况可能影响自动检测。可在消息可见时手动重试。
-
-## 检查与排查
-
-在项目根目录用 PowerShell 执行以下命令。原生验收使用固定文字和静音播放，带 --edge 时会发送测试文字到微软。
+在 PowerShell 中运行以下命令，Orca 会从 GitHub 获取最新版本标签。
 
 ~~~powershell
-./native/build.ps1
+orca plugin install s486tt-ship-it/orca-read-aloud
+~~~
+
+1. 核对发布者 `s486tt-ship-it` 和权限。如果 Orca 返回 `approval_required`，请阅读说明，同意后执行它给出的带 `--approve` 的完整命令。
+2. 打开右侧「朗读」，按下表选好语音，点「试听音色」。
+3. 在有已完成回复的聊天里按 **Ctrl + Alt + R**。再按一次停止。
+
+| 语音 | 需要准备 | 适合的场景 |
+| --- | --- | --- |
+| Edge 在线语音 | Python 3 和 `python -m pip install edge-tts` | 想用晓晓、云希等自然音色，或经常切换语种 |
+| Windows 离线文字转语音 | 安装对应的 Windows 语音，打开「仅允许离线朗读」 | 离线工作或希望文字只在本机合成。仅用本地语音时可跳过 Python |
+
+从 3.6.3 升级时，Orca 会请求新增的工作区读取权限，用来识别项目切换并恢复进度。原有设置和快捷键可继续使用。通过上述命令安装的用户可运行 `orca plugin update s486tt-ship-it.read-aloud` 更新。
+
+## 怎么听最方便
+
+| 想听的内容 | 操作 |
+| --- | --- |
+| 每条新回复 | 打开「朗读回复」。插件等待生成完成，打开历史聊天时会略过已有消息 |
+| 上一条回复 | 按 **Ctrl + Alt + R**，或点状态栏「朗读」。再次按下会停止播放或取消获取 |
+| 某一条旧回复 | 保持 Orca 在前台，滚动到这条回复，点击时间旁的小喇叭。再点一次停止 |
+| 选中的几句话 | 按住 **Ctrl**，在聊天区用鼠标左键拖选，松开即读。可在「高级设置」独立关闭 |
+| 剪贴板里的长文 | 展开「自定义文字」，输入文字或点「一键粘贴」，再点「朗读文字」。粘贴会覆盖输入框里的草稿 |
+
+### 只听解释，还是连代码一起读？
+
+例如一条回复里有排查思路、三段命令和一张结果表。选「智能」可以听思路和表格，选「正文」只听思路。需要逐行核对命令时，切到「编程」再选中那几行。
+
+| 朗读模式 | 如何处理 Markdown 和代码 |
+| --- | --- |
+| 智能（默认） | 跳过代码块，简化标记和网址，保留链接标题和表格内容，拆读 API、SQL 等缩写 |
+| 正文 | 进一步略过表格，适合读文章和长报告 |
+| 编程 | 保留代码、运算符、换行、缩写和网址 |
+| 完整 | 按原文分段，包括 Markdown 标记 |
+
+### 切换项目、跳段和排队
+
+- **跨工作区续播**　切走时自动暂停，切回时恢复。手动暂停过的内容要点「继续」。各工作区的进度和队列保存在本次运行的内存中。若已在另一工作区播放，切回时会重新加载当前段并按原进度定位，在线语音可能再次请求该段。
+- **长文定位**　展开当前段查看文字，拖动进度条、前后跳 10 秒、切换段落或从头播放。剩余时间会随各段合成进度校正。
+- **播放时收到新回复**　默认跳过，可在「高级设置」改成「排队朗读」或「替换自动朗读」。有待播内容时，点「下一条回复」跳过整条。手动播放优先。同一工作区换聊天会清空原队列。
+- **停止**　快捷键和「停止」只作用于当前工作区。有后台任务时，点「全部停止」可同时清除其他工作区的进度和队列。
+
+### 中文朗读、粤语和其他语言
+
+提供 **29 个朗读语言及地区选项、63 个 Edge 音色、11 种面板语言**。例如可以用简体中文界面听英语技术文档，也可以把「朗读语言」设为「粤语（香港）」试听粤语。朗读语言控制原文的发音，翻译需另行完成。
+
+- 「朗读语言」和「高级设置 → 界面语言」默认都跟随 Orca，可分别指定。自动匹配依次尝试相同地区、相同语种和英语。
+- Edge 音色按语言和地区分别记忆。切换语言或音色会保留段内进度和暂停状态。面板显示当前生效的音色，Orca 设置页显示上次手动选择。
+- 音量可在 0%–300% 间实时调整，默认 100%，支持静音和恢复。放大时峰值可能失真。语速更改从后续合成段开始生效。
+
+## 常见问题
+
+**如何确认正在离线朗读？**
+
+开启「仅允许离线朗读」后，面板会显示「仅在本机合成语音」，限制对所有工作区生效。若保存失败，本次运行仍保持离线，点击「重试保存」即可。首次读取配置失败时，插件只允许手动离线播放并自动重试读取。
+
+**为什么提示缺少 Windows 语音？**
+
+Windows 本地合成使用 System.Speech。请安装它能识别的对应语音，并检查「朗读语言」。中文需匹配具体地区，其他语言可使用同语种的其他地区语音。Edge 在线合成或播放失败时，也会从未完成的位置尝试本地语音。
+
+**小喇叭或划词朗读没有反应怎么办？**
+
+先点「试听音色」确认语音可用。再把 Orca 切到前台，让目标回复和工具栏滚动到可见区域。选区朗读需从聊天区内开始拖选。Orca 的界面结构、虚拟列表和很快结束的回复都可能影响自动检测，可用快捷键重试。
+
+<details>
+<summary>查看本机诊断信息</summary>
+
+打开 `%TEMP%\orca-read-aloud\helper.log` 查看按钮和选区事件。日志记录事件、控件标识与字符数，朗读正文通过进程管道传递。
+
+- 缺少 `click` 表示按钮未收到点击。`ignored: Orca is not the foreground window` 表示点击时 Orca 在后台。
+- `not in snapshot` 表示该回复已离开当前扫描范围，滚动到该行重试。
+- `empty` 或 `chars=0` 表示 Windows UI Automation 未读到文字。检查 `select` 事件可确认是否识别到选区。
+- 如果助手启动失败，请检查 `%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319\csc.exe` 和当前账户对 `%LOCALAPPDATA%\OrcaReadAloud\native` 的写入权限。
+
+</details>
+
+## 权限与隐私
+
+插件以可信 Worker 运行，Node.js 和本地辅助程序使用当前 Windows 账户的权限。工作区事件用于区分各项目的播放位置，插件专属存储和设置用于保存偏好。可在「设置 → 插件」中停用。
+
+聊天回复和选区通过 Windows UI Automation 读取。「一键粘贴」在点击时调用 PowerShell 的 `Get-Clipboard`。Edge 在线模式会发送朗读内容，包括选区和自定义文字。分段音频存放在系统临时目录，完成或取消后清理。
+
+## English quick start
+
+Read Aloud is an Orca plugin for 64-bit Windows. It reads completed AI responses, selected chat text and pasted articles. The default mode skips fenced code blocks. Choose **Code** to keep code and URLs.
+
+1. Install Git and use Orca 1.4.248 or later with .NET Framework 4.x. Run `orca plugin install s486tt-ship-it/orca-read-aloud` in PowerShell. Review the publisher and requested access, then follow Orca’s approval prompt. On first launch, the plugin builds two helpers locally from C# source.
+2. Open **朗读** in the sidebar. **Auto-read replies** and **Edge TTS** are on by default. Edge sends the text to Microsoft and requires Python 3 with `edge-tts`. For local synthesis, install a matching Windows voice and turn on **Offline only** before starting a chat.
+3. Pick a **Reading language** and click **Preview voice**. Press **Ctrl + Alt + R** to read the last reply or stop. Hold **Ctrl** and drag across chat text to read just the selection.
+
+The panel and voice can use different languages. Pick from 63 Edge voices across 29 locales, including Mandarin, Cantonese, English and Japanese. Switching workspaces pauses playback. Returning resumes it unless you paused manually.
+
+## 开发与验证
+
+在仓库根目录用 PowerShell 运行。静音验收使用固定样例。可选的 `node native/check.mjs --edge` 会将中英文测试样例发送给微软。
+
+~~~powershell
+orca plugin types .
+npm.cmd exec --package typescript@5.9.3 -- tsc --noEmit
 orca plugin validate .
 orca plugin test .
 orca plugin check .
 node native/check.mjs
-node native/check.mjs --edge
 ~~~
 
-构建需要 .NET Framework 4.x 的 C# 编译器。若辅助程序正在运行，可用 -OutputDir .orca/build 验证独立构建，待进程释放后再更新 native 中的文件。ReplyButtons.exe --check-protocol 用模拟状态验证扫描消息。ReplyButtons.exe --latest 会输出当前回复的前 40 个字符。
+手动构建可用 `./native/build.ps1 -OutputDir .orca/build`。运行时编译和手动构建共用 `native/targets.json`。运行时按源码和编译参数缓存到 `%LOCALAPPDATA%\OrcaReadAloud\native`，发布标签仅包含源码、文档及图片。
 
-点击小喇叭没反应时，先看 `%TEMP%\orca-read-aloud\helper.log`：
+本地 Git 开发目录可用 `orca plugin dev load .` 加载，改动后可用 `orca plugin dev reload .` 重载。Orca 1.4.322 从清单读取固定的设置页文案，随附清单使用简体中文。开发版的「高级设置 → 插件设置页跟随 Orca 语言」默认关闭。开启后，插件等所有工作区朗读结束再更新本地 `orca-plugin.json` 并重载。关闭后保留上次生成的清单语言。
 
-- 没有新的 `click …` 行：鼠标点击没有落到浮动按钮上，先确认 Orca 在前台、这一行完整可见。
-- `click … ignored: Orca is not the foreground window`：点击瞬间 Orca 不是前台窗口。
-- `click … not in snapshot`：按钮对应的一行已经从当前视野/扫描结果里消失，滚动回该行再点。
-- `… empty` 或 `MANUAL … chars=0`：UI Automation 读不到这条回复的文字，可先用 `Ctrl+Alt+R` 或面板里的「试听音色」。
-- Ctrl+左键选中朗读没有反应时，看 `helper.log` 中是否有 `select … chars=N` 或 `select empty`：`select empty` 表示松手时聊天区没有读到选中的文字（可能没选中或选区不在聊天区域）；完全没有 `select` 行表示拖动未在聊天区内以 Ctrl+左键开始，或 Orca 当时不在前台。
-
-## 开发
-
-```powershell
-orca plugin dev load "D:\Orca Bot\read-aloud"   # 以开发插件覆盖已安装版本，改文件后自动重载
-orca plugin test .
-orca plugin dev reload
-```
-
-版本与改动记录见 [docs/CHANGELOG.md](docs/CHANGELOG.md)；每次修改都要在该文件追加记录并提交到本地 Git。
+[变更记录](docs/CHANGELOG.md) · [MIT License](LICENSE)

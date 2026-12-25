@@ -4,18 +4,17 @@ import { execFileSync } from 'node:child_process'
 import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { nativeTools } from './tools.mjs'
 import { setTimeout as wait } from 'node:timers/promises'
 import { createAudio } from '../src/audio.mjs'
 import { speakReply } from '../src/speech.mjs'
 
-const helper = fileURLToPath(new URL('./ReplyButtons.exe', import.meta.url))
+const { helper, player } = nativeTools()
 const scans = execFileSync(helper, ['--check-protocol'], { encoding: 'utf8', windowsHide: true, timeout: 5000 })
 assert.equal(scans.match(/^SCAN sample idle new /gm)?.length, 3)
 assert.equal(scans.match(/ locale=en$/gm)?.length, 4)
 console.log('PASS  ReplyButtons localized toolbar and three stable scans')
 
-const player = fileURLToPath(new URL('./AudioGain.exe', import.meta.url))
 const result = execFileSync(player, ['--check-protocol'], { encoding: 'utf8', windowsHide: true, timeout: 5000 })
 assert.match(result, /^GAIN 300$/m)
 const installed = Array.from(result.matchAll(/^VOICE ([\w-]+)/gm), match => match[1])

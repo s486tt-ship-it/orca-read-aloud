@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
+import { nativeTools } from '../native/tools.mjs'
 
-const PLAYER = fileURLToPath(new URL('../native/AudioGain.exe', import.meta.url))
 const PYTHON = fileURLToPath(new URL('./edge.py', import.meta.url))
 let workingPython
 
@@ -109,7 +109,7 @@ export function createAudio(onPosition) {
     },
     play(text, file, config, fraction, paused) {
       if (closed) return Promise.resolve(2)
-      if (!player) player = channel(PLAYER, ['--play'], onPosition)
+      if (!player) player = channel(nativeTools().player, ['--play'], onPosition)
       player.send('VOL ' + config.volume)
       player.pause(paused)
       const encoded = Buffer.from(file || text, 'utf8').toString('base64')

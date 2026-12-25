@@ -4,12 +4,12 @@ import {
 } from 'orca'
 import { initial, type Control, type State } from './protocol'
 import { ARRIVALS, MODES, RATES } from './settings'
-import { interfaceLanguages, languages, resolveLanguage, speechOptions } from './languages'
-import { translator } from './messages'
+import { interfaceLanguages, languageLabel, languages, resolveLanguage, speechOptions, voiceLabel } from './languages'
+import { interfaceLocale, translator } from './messages'
 import { VOLUME_MAX, VOLUME_MIN, VOLUME_STEP } from './volume.mjs'
 
 const state = atom<State>(initial)
-const draft = atom('')
+const draft = atom('draft', '')
 const notice = atom('')
 const expanded = atom(false)
 let previousVolume = 0
@@ -68,6 +68,7 @@ export function setup(ctx: PanelContext): void {
 function Transport({ playback, fetching, playing, config, orcaLocale }: State) {
   const locale = orcaLocale || env.locale || 'zh-CN'
   const t = translator(config.uiLanguage, locale)
+  const ui = interfaceLocale(config.uiLanguage, locale)
   const { voice, language } = speechOptions(config, locale)
   const showMore = read(expanded)
   if (!playing && !fetching) return (
@@ -84,7 +85,7 @@ function Transport({ playback, fetching, playing, config, orcaLocale }: State) {
   return (
     <Stack gap="xs">
       <Row justify="between" wrap>
-        <Text weight="semibold">{engine === 'edge' ? voice.label.split(' · ')[0] + ' · Edge' : 'Windows · ' + language.value}</Text>
+        <Text weight="semibold">{engine === 'edge' ? voiceLabel(voice, ui).split(' · ')[0] + ' · Edge' : 'Windows · ' + languageLabel(language, ui)}</Text>
         <Text size="xs" muted>{index + 1} / {count}</Text>
       </Row>
       <Row justify="between" gap="xs">
@@ -117,10 +118,11 @@ export default function Panel() {
   const current = read(state)
   const locale = current.orcaLocale || env.locale || 'zh-CN'
   const t = translator(current.config.uiLanguage, locale)
+  const ui = interfaceLocale(current.config.uiLanguage, locale)
   const { language, voice, voices } = speechOptions(current.config, locale)
   function languageOptions(choices: typeof languages) {
-    const follow = { value: 'auto', label: t('跟随 Orca') + ' · ' + resolveLanguage(locale, choices).label }
-    return [follow, ...choices.map(({ value, label }) => ({ value, label }))]
+    const follow = { value: 'auto', label: t('跟随 Orca') + ' · ' + languageLabel(resolveLanguage(locale, choices), ui) }
+    return [follow, ...choices.map(item => ({ value: item.value, label: languageLabel(item, ui) }))]
   }
   const translateOption = ({ value, label }: { value: string; label: string }) => ({ value, label: t(label) })
   const rates = RATES.map(rate => ({
@@ -150,8 +152,9 @@ export default function Panel() {
       <Card>
         <Stack gap="sm">
           <Transport {...current} />
-          {queued > 0 && <Row justify="between">
+          {queued > 0 && <Row justify="between" gap="xs" wrap>
             <Text size="sm">{t('待播')} {queued}</Text>
+            <Button size="xs" variant="outline" icon="next" onPress={() => void control('nextReply')}>{t('下一条回复')}</Button>
             <Button size="xs" variant="ghost" onPress={() => void control('clearQueue')}>{t('清空队列')}</Button>
           </Row>}
           <Stack gap="xs">
@@ -182,7 +185,7 @@ export default function Panel() {
       </Stack>
       <Select label={t('朗读语言')} value={config.language} options={languageOptions(languages)}
         onChange={language => void configure({ language })} />
-      {(local || message === '缺少对应的 Windows 语音') && <Text size="xs" muted>{t('需要安装对应的 Windows 语音')} · {language.label}</Text>}
+      {(local || message === '缺少对应的 Windows 语音') && <Text size="xs" muted>{t('需要安装对应的 Windows 语音')} · {languageLabel(language, ui)}</Text>}
       <Grid columns={2} gap="sm">
         <Select label={t('语音合成提供方')} value={local ? 'local' : 'edge'} disabled={config.offlineOnly || settingsError}
           options={[{ value: 'edge', label: t('Edge 在线') }, { value: 'local', label: t('Windows 本地') }]}
@@ -190,7 +193,10 @@ export default function Panel() {
         <Select label={t('语速')} value={String(config.rate)} options={rates}
           onChange={value => void configure({ rate: Number(value) })} />
       </Grid>
-      {!local && <Select label={t('Edge 语音')} value={voice.value} options={voices} onChange={voice => void configure({ voice })} />}
+      {!local && <Select label={t('Edge 语音')} value={voice.value}
+        options={voices.map(item => ({ value: item.value, label: voiceLabel(item, ui) }))}
+        onChange={voice => void configure({ voice })} />}
+      {!local && current.voiceStorageError && <Text size="xs" tone="warning">{t('音色仅在本次运行中记忆。')}</Text>}
       <Select label={t('朗读模式')} value={config.mode} options={MODES.map(translateOption)} onChange={mode => void configure({ mode: mode as State['config']['mode'] })} />
       <Collapsible title={t('自定义文字')} defaultOpen={!busy}>
         <Stack gap="xs">
@@ -207,6 +213,13 @@ export default function Panel() {
         <Stack gap="sm">
           <Select label={t('界面语言')} value={config.uiLanguage} options={languageOptions(interfaceLanguages)}
             onChange={uiLanguage => void configure({ uiLanguage })} />
+          {current.syncSettings !== undefined && <Stack gap="xs">
+            <Switch label={t('插件设置页跟随 Orca 语言')} checked={current.syncSettings}
+              onChange={enabled => void send(plugin.request('speech.syncSettings', { enabled }), '无法保存设置，请重试')} />
+            {current.syncError
+              ? <Text size="xs" tone="warning">{t('同步失败，请检查清单后重新开启。')}</Text>
+              : <Text size="xs" muted>{t('开发版会在朗读空闲时更新 orca-plugin.json 并重载插件。')}</Text>}
+          </Stack>}
           <Switch label={t('Ctrl 选中朗读')} checked={config.selection} onChange={selection => void configure({ selection })} />
           <Text muted size="xs">{t('按住 Ctrl 在聊天区拖选，松开鼠标即可朗读。')}</Text>
           <Select label={t('播放时收到新回复')} value={config.arrival} options={ARRIVALS.map(translateOption)}

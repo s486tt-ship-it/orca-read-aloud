@@ -1,13 +1,21 @@
 import type { OrcaWorkerApi } from 'orca/worker'
 import { readClipboard } from './clipboard.mjs'
 import { interfaceLanguages, resolveLanguage, speechOptions } from './languages'
+import { developmentSync } from './manifest.mjs'
 import { translator } from './messages'
 import { initial, type Source, type State, type Control, type Playback } from './protocol'
-import { normalize, readConfig, safeConfig, type Config } from './settings'
+import {
+  normalize, readConfig, readVoices, rememberVoice, safeConfig, voiceStorageKey, type Config, type VoicePreferences
+} from './settings'
 import { speakReply } from './speech.mjs'
 import { watch } from './watch.mjs'
 
 type Session = (() => void) & { park?(): void; control?(input: Control): void; configure?(next: Config): void }
+type Preferences = {
+  voices?: VoicePreferences | null
+  sync?: (locale: string) => void
+  syncEnabled?: boolean
+}
 type Speak = (
   text: string, config: Config, status: (message: string) => void,
   done: (code: number) => void, progress: (value: Playback) => void
@@ -42,15 +50,16 @@ export function register(
   speak: Speak,
   connect?: Connect,
   start: Config = initial.config,
-  clipboard: () => Promise<string> = readClipboard
+  clipboard: () => Promise<string> = readClipboard,
+  preferences: Preferences = {}
 ) {
   type Entry = { id: string; text: string }
   type Job = { cancel: Session; id?: string; auto: boolean; manualPause: boolean; playback: Playback | null }
   type Reader = { job?: Job; queue: Entry[] }
+  let voices = { ...preferences.voices }
+  if (start !== safeConfig) rememberVoice(voices, start.voice)
   let saved = start
-  let config = start
   let orcaLocale = ''
-  let state: State = { ...initial, config, resumeVolume: start.volume || 100, settingsError: start === safeConfig }
   let monitor: Monitor | undefined
   let disposed = false
   let request = 0
@@ -62,12 +71,25 @@ export function register(
   let checkingProvider = false
   let offlineError = false
   let chatTimer: ReturnType<typeof setTimeout> | undefined
+  let syncTimer: ReturnType<typeof setTimeout> | undefined
+  let syncedLocale = ''
   let previousQueue: Entry[] | undefined
+  let config = effectiveConfig()
+  let state: State = {
+    ...initial, config, resumeVolume: start.volume || 100, settingsError: start === safeConfig,
+    voiceStorageError: preferences.voices === null,
+    syncSettings: preferences.sync ? !!preferences.syncEnabled : undefined
+  }
 
-  // Keep the saved 'auto' preference and legacy voice intact when Orca changes its language.
+  // Keep the last explicit host setting intact when another locale becomes active.
+  function effectiveConfig(): Config {
+    const { voice } = speechOptions(saved, orcaLocale || 'zh-CN', voices)
+    const offlineOnly = saved.offlineOnly || pendingLocks > 0 || checkingProvider || offlineError
+    return { ...saved, voice: voice.value, offlineOnly }
+  }
   function playbackConfig(): Config {
-    const { language, voice } = speechOptions(config, orcaLocale || 'zh-CN')
-    return { ...config, language: language.value, voice: voice.value }
+    const language = config.language === 'auto' ? resolveLanguage(orcaLocale || 'zh-CN').value : config.language
+    return { ...config, language }
   }
   function update(patch: Partial<State>) {
     if (disposed) return state
@@ -78,10 +100,11 @@ export function register(
       offlinePending: pendingLocks > 0 || checkingProvider, offlineError
     }
     orca.panels.post('speech.changed', state)
+    if (preferences.sync && state.syncSettings && orcaLocale !== syncedLocale) scheduleSync(preferences.sync)
     return state
   }
   function bar(message: string, playing: boolean) {
-    const t = translator(config.uiLanguage, orcaLocale)
+    const t = translator(config.uiLanguage, orcaLocale || 'zh-CN')
     const paused = focus.job?.playback?.paused
     const failed = !playing && !['已停止', '朗读完成', '准备就绪', '切换项目，朗读已暂停'].includes(message)
     void orca.host.call('statusBar.update', {
@@ -252,6 +275,13 @@ export function register(
     if (typeof input?.locale === 'string') setLocale(input.locale)
     return state
   })
+  orca.panels.handle('speech.syncSettings', ({ enabled }) => schedule(async () => {
+    if (!preferences.sync || typeof enabled !== 'boolean') return state
+    await orca.storage.set('syncSettings', enabled)
+    syncedLocale = ''
+    clearTimeout(syncTimer)
+    return update({ syncSettings: enabled, syncError: false })
+  }))
   orca.panels.handle('speech.stop', stop)
   orca.panels.handle('speech.control', (input: Control) => {
     if (input.action === 'stopAll') {
@@ -264,6 +294,13 @@ export function register(
       return update({})
     }
     const job = focus.job
+    if (input.action === 'nextReply') {
+      if (!job || !focus.queue.length) return state
+      // Detach first. A cancelled player's final callback must not dequeue again.
+      focus.job = undefined
+      job.cancel()
+      return advance(0)
+    }
     if (job && input.action === 'resume') parkOthers()
     if (job && (input.action === 'pause' || input.action === 'resume')) job.manualPause = input.action === 'pause'
     job?.cancel.control?.(input)
@@ -279,7 +316,7 @@ export function register(
   function apply() {
     if (disposed) return state
     const previousUI = config.uiLanguage
-    config = pendingLocks || checkingProvider || offlineError ? { ...saved, offlineOnly: true } : saved
+    config = effectiveConfig()
     if (config.uiLanguage !== previousUI) bar(state.message, !!focus.job)
     const playback = playbackConfig()
     monitor?.setAuto(config.autoRead)
@@ -303,6 +340,48 @@ export function register(
     configuring = result.then(() => {}, () => {})
     return result
   }
+  // Development manifests are watched. Wait for a stable host locale, no active
+  // or suspended playback, and completion of queued settings writes before reload.
+  function canSync() {
+    return state.syncSettings && !state.syncError && !focus.job && !state.fetching && !background.size &&
+      !state.offlinePending && !offlineError && !state.settingsError && !state.voiceStorageError
+  }
+  function scheduleSync(sync: (locale: string) => void) {
+    clearTimeout(syncTimer)
+    if (!canSync()) return
+    const locale = orcaLocale
+    syncTimer = setTimeout(() => {
+      void schedule(async () => {
+        if (!canSync() || locale !== orcaLocale || syncedLocale === locale) return state
+        try {
+          sync(locale)
+          syncedLocale = locale
+        } catch {
+          update({ syncError: true })
+        }
+        return state
+      })
+    }, 1200)
+  }
+  // Host edits and panel writes share the same queue. A failed history read must
+  // never replace the user's other languages with a partial map.
+  async function acceptSettings(next: Config) {
+    const voiceChanged = next.voice !== saved.voice || (state.settingsError && saved === safeConfig)
+    saved = next
+    if (!voiceChanged) return
+    rememberVoice(voices, next.voice)
+    if (state.voiceStorageError) {
+      const restored = await readVoices(orca.storage)
+      if (!restored || disposed) return
+      voices = { ...restored, ...voices }
+    }
+    try {
+      await orca.storage.set(voiceStorageKey, { ...voices })
+      if (state.voiceStorageError) update({ voiceStorageError: false })
+    } catch {
+      update({ voiceStorageError: true })
+    }
+  }
   function refresh() {
     return schedule(async () => {
       const next = await readConfig(orca.settings, saved)
@@ -313,7 +392,7 @@ export function register(
         return update({ settingsError: true })
       }
       checkingProvider = false
-      saved = next
+      await acceptSettings(next)
       if (state.settingsError) update({ settingsError: false })
       return apply()
     })
@@ -330,7 +409,7 @@ export function register(
         for (const key of Object.keys(next) as (keyof Config)[]) {
           if (next[key] !== saved[key]) await orca.settings.set(key, next[key])
         }
-        saved = next
+        await acceptSettings(next)
         if (lock || patch.offlineOnly === false || patch.provider === 'edge') offlineError = false
       } catch (error) {
         if (lock) offlineError = true
@@ -369,6 +448,7 @@ export function register(
     disposed = true
     clearTimeout(retry)
     clearTimeout(chatTimer)
+    clearTimeout(syncTimer)
     workspaceChange.dispose()
     workspaceRemoved.dispose()
     settingsChange.dispose()
@@ -380,8 +460,12 @@ export function register(
 }
 
 export default async function activate(orca: OrcaWorkerApi) {
-  const config = await readConfig(orca.settings)
-  cleanup = register(orca, speakReply, watch, config)
+  const sync = developmentSync()
+  const [config, voices, syncEnabled] = await Promise.all([
+    readConfig(orca.settings), readVoices(orca.storage),
+    sync && orca.storage.get('syncSettings').catch(() => false)
+  ])
+  cleanup = register(orca, speakReply, watch, config, readClipboard, { voices, sync, syncEnabled: syncEnabled === true })
 }
 
 export function deactivate() {

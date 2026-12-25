@@ -5,6 +5,45 @@ import { defaults } from './settings'
 import { interfaceLanguages } from './languages'
 import { translator } from './messages'
 
+test('picker labels use one interface language and the development switch follows the host', async () => {
+  const current = { ...initial, orcaLocale: 'en-GB', syncSettings: false,
+    config: { ...defaults, language: 'zh-CN', voice: 'zh-CN-YunxiNeural' } }
+  const host = mockHost({ requests: {
+    'speech.get': () => current,
+    'speech.syncSettings': ({ enabled }) => ({ ...current, syncSettings: enabled }),
+    'speech.configure': patch => ({ ...current, config: { ...current.config, ...patch } })
+  } })
+  const view = await mount(panel, { host, locale: 'en-GB' })
+  await view.toggle({ label: 'Advanced' })
+  const labels = JSON.stringify(view.tree())
+  assert.ok(!/\p{Script=Han}/u.test(labels))
+  assert.ok(labels.includes('Yunxi'))
+  assert.ok(labels.includes('English (United Kingdom)'))
+  const toggle = { label: 'Use Orca’s language in plugin settings' }
+  await view.toggle(toggle)
+  assert.equal(view.valueOf(toggle), true)
+  await view.select({ label: 'Panel language' }, 'zh-CN')
+  assert.ok(JSON.stringify(view.find({ label: '朗读语言' })?.props.options).includes('英语（英国）'))
+  assert.ok(JSON.stringify(view.find({ label: 'Edge 语音' })?.props.options).includes('云希'))
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('the next reply button only appears with a pending reply', async () => {
+  const actions: string[] = []
+  const host = mockHost({ requests: {
+    'speech.get': () => ({ ...initial, playing: true, queued: 1 }),
+    'speech.control': ({ action }) => { actions.push(action); return { ...initial, playing: true } }
+  } })
+  const view = await mount(panel, { host, locale: 'en' })
+  await view.press({ text: 'Next reply' })
+  assert.deepEqual(actions, ['nextReply'])
+  assert.equal(view.find({ text: 'Next reply' }), null)
+  await view.toggle({ label: 'Advanced' })
+  assert.equal(view.find({ label: 'Use Orca’s language in plugin settings' }), null)
+  await view.unmount()
+})
+
 test('all Orca interface languages render playback and offline controls with matching localized labels', async () => {
   const labels: Record<string, string> = {
     'zh-CN': '朗读语言', 'zh-TW': '朗讀語言', 'en-US': 'Reading language', 'ja-JP': '読み上げ言語',

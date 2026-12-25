@@ -1,4 +1,5 @@
-import { EDGE_VOICES, interfaceLanguages, languages } from './languages'
+import type { StorageApi } from 'orca'
+import { EDGE_VOICES, interfaceLanguages, languages, voicesFor } from './languages.ts'
 import { clampVolume } from './volume.mjs'
 
 export type Provider = 'edge' | 'local'
@@ -50,6 +51,32 @@ export const defaults: Config = {
 }
 
 export const safeConfig: Config = { ...defaults, provider: 'local', autoRead: false, offlineOnly: true, selection: false }
+
+export const voiceStorageKey = 'voicesByLanguage'
+export type VoicePreferences = Record<string, string>
+
+export function rememberVoice(voices: VoicePreferences, voice: string) {
+  const language = languages.find(item => voice.startsWith(item.value + '-'))
+  if (language) voices[language.value] = voice
+}
+
+export async function readVoices(storage: StorageApi): Promise<VoicePreferences | null> {
+  try {
+    const stored = await storage.get(voiceStorageKey)
+    const voices: VoicePreferences = {}
+    if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+      for (const language of languages) {
+        const voice = stored[language.value]
+        if (typeof voice === 'string' && voicesFor(language).some(item => item.value === voice)) {
+          voices[language.value] = voice
+        }
+      }
+    }
+    return voices
+  } catch {
+    return null
+  }
+}
 
 export function normalize(stored: Record<string, unknown>, base = defaults): Config {
   return {

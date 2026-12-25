@@ -1,10 +1,126 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import { register } from './worker'
-import { defaults, readConfig, safeConfig } from './settings'
+import { defaults, readConfig, readVoices, safeConfig } from './settings'
 import { interfaceLanguages, languages, resolveLanguage, speechOptions } from './languages'
 
 type Spoken = { text: string; auto?: boolean }
 const config = { ...defaults }
+
+test('regional voice choices survive a restart, including an existing Chinese voice and external settings edits', async () => {
+  const legacy = 'zh-CN-liaoning-XiaobeiNeural'
+  const host = mockHost({ settings: { voice: legacy }, storage: { voicesByLanguage: { 'ja-JP': 'en-US-JennyNeural' } } })
+  const calls: string[] = []
+  let external!: (value: string) => Promise<void>
+  let cleanup!: () => void
+  const start = () => mountWorker({
+    async default(orca) {
+      external = value => orca.settings.set('voice', value)
+      cleanup = register(orca, (_text, cfg, _status, done) => {
+        calls.push(cfg.voice)
+        done(0)
+        return () => {}
+      }, undefined, await readConfig(orca.settings), undefined, { voices: await readVoices(orca.storage) })
+    },
+    deactivate() { cleanup() }
+  }, { host })
+  let worker = await start()
+  await worker.request('speech.get', { locale: 'en-GB' })
+  await worker.request('speech.configure', { voice: 'en-GB-OliverNeural' })
+  await worker.request('speech.get', { locale: 'en-US' })
+  await worker.request('speech.configure', { voice: 'en-US-GuyNeural' })
+  await worker.deactivate()
+  assert.deepEqual(host.data().storage, { voicesByLanguage: {
+    'zh-CN': legacy, 'en-GB': 'en-GB-OliverNeural', 'en-US': 'en-US-GuyNeural'
+  } })
+  worker = await start()
+  for (const locale of ['zh', 'en-GB', 'en-US', 'ja']) {
+    const { config } = await worker.request('speech.get', { locale })
+    await worker.request('speech.start', { source: 'text', text: 'Sample' })
+    assert.equal(calls.at(-1), config.voice)
+  }
+  assert.deepEqual(calls, [legacy, 'en-GB-OliverNeural', 'en-US-GuyNeural', 'ja-JP-NanamiNeural'])
+  assert.equal(host.data().settings.voice, 'en-US-GuyNeural')
+  await external('ja-JP-KeitaNeural')
+  await worker.request('speech.configure', { volume: 90 })
+  assert.equal((await worker.request('speech.get')).config.voice, 'ja-JP-KeitaNeural')
+  assert.equal((await worker.request('speech.get', { locale: 'zh' })).config.voice, legacy)
+  await worker.deactivate()
+})
+
+test('unavailable voice history is retried before writing and preserves unrelated languages', async () => {
+  const host = mockHost({ storage: { voicesByLanguage: { 'ja-JP': 'ja-JP-KeitaNeural' } } })
+  let unavailable = true
+  const worker = await mountWorker({ default(orca) {
+    register({ ...orca, storage: { ...orca.storage, async get(key) {
+      if (unavailable) throw Error('unavailable')
+      return orca.storage.get(key)
+    } } }, () => () => {}, undefined, defaults, undefined, { voices: null })
+  } }, { host })
+  assert.equal((await worker.request('speech.configure', { voice: 'zh-CN-YunxiNeural' })).voiceStorageError, true)
+  assert.deepEqual(host.data().storage.voicesByLanguage, { 'ja-JP': 'ja-JP-KeitaNeural' })
+  unavailable = false
+  assert.equal((await worker.request('speech.configure', { voice: 'en-US-GuyNeural' })).voiceStorageError, false)
+  assert.deepEqual(host.data().storage.voicesByLanguage, {
+    'ja-JP': 'ja-JP-KeitaNeural', 'zh-CN': 'zh-CN-YunxiNeural', 'en-US': 'en-US-GuyNeural'
+  })
+  await worker.deactivate()
+})
+
+test('host language sync waits for suspended playback and ignores the manual panel language', async () => {
+  const synced: string[] = []
+  let cleanup!: () => void
+  const worker = await mountWorker({ default(orca) {
+    cleanup = register(orca, () => () => {}, undefined, defaults, undefined, { sync: tag => synced.push(tag) })
+  }, deactivate() { cleanup() } })
+  const switchTo = async (id: string) => worker.emit('workspace.changed', {
+    context: { workspaceId: id, displayName: id, branch: 'main', terminals: [] }
+  })
+  await switchTo('A')
+  await worker.request('speech.get', { locale: 'zh' })
+  await worker.request('speech.syncSettings', { enabled: true })
+  await worker.request('speech.start', { source: 'text', text: 'Sample' })
+  await worker.request('speech.get', { locale: 'en-GB' })
+  await switchTo('B')
+  await worker.request('speech.configure', { uiLanguage: 'ja-JP' })
+  await new Promise(resolve => setTimeout(resolve, 1300))
+  assert.deepEqual(synced, [])
+  await worker.request('speech.control', { action: 'stopAll' })
+  await new Promise(resolve => setTimeout(resolve, 1300))
+  assert.deepEqual(synced, ['en-GB'])
+  assert.equal(worker.host.data().storage.syncSettings, true)
+  await worker.request('speech.syncSettings', { enabled: false })
+  assert.equal(worker.host.data().storage.syncSettings, false)
+  await worker.deactivate()
+})
+
+test('skip reply detaches the current session and consumes exactly one item, even on a late completion', async () => {
+  const spoken: string[] = []
+  const done: ((code: number) => void)[] = []
+  let reply!: (id: string, text: string, auto: boolean) => void
+  let cancelled = 0
+  const worker = await mountWorker({ default(orca) {
+    register(orca, (text, _cfg, _status, finish) => {
+      spoken.push(text)
+      done.push(finish)
+      return () => { cancelled++; finish(2) }
+    }, onReply => {
+      reply = onReply
+      return { latest: async () => null, close() {}, setAuto() {}, playing() {} }
+    }, { ...defaults, arrival: 'queue' })
+  } })
+  for (const text of ['A', 'B', 'C']) reply(text, text, true)
+  const next = () => worker.request('speech.control', { action: 'nextReply' })
+  assert.equal((await next()).queued, 1)
+  done[0](0)
+  assert.deepEqual(spoken, ['A', 'B'])
+  done[1](0)
+  assert.equal((await next()).queued, 0)
+  assert.deepEqual(spoken, ['A', 'B', 'C'])
+  assert.equal(cancelled, 1)
+  done[2](0)
+  assert.equal((await worker.request('speech.get')).playing, false)
+  await worker.deactivate()
+})
 
 test('Orca locale, manual overrides, saved Chinese voices and regional tags resolve independently', async () => {
   assert.equal(resolveLanguage('zh-Hant').value, 'zh-TW')

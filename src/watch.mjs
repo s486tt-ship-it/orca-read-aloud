@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { fileURLToPath } from 'node:url'
+import { nativeTools } from '../native/tools.mjs'
 
 // Arm only on a live turn. A newly opened history or a scrolled-in row cannot trigger speech.
 export function newTurn() {
@@ -51,7 +51,7 @@ export function newTurn() {
 
 /** @param {((message: string) => void)=} onFail */
 export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn, onProjectChange = (_previous, _current) => {}) {
-  const binary = fileURLToPath(new URL('../native/ReplyButtons.exe', import.meta.url))
+  const binary = nativeTools().helper
   let child, retry, closed = false, lastChat, failures = 0
   let pendingLatest, sequence = 0, selection = true, playing = ''
   let turn, requestedAuto, manualKey, latestKey
@@ -134,7 +134,11 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
   launch()
   return {
     playing(id) { playing = id || ''; send('PLAY ' + playing) },
-    setSelection(value) { selection = value; send('SELECT ' + Number(value)) },
+    setSelection(value) {
+      if (selection === value) return
+      selection = value
+      send('SELECT ' + Number(value))
+    },
     cancelLatest: () => settleLatest(),
     cancelAuto() {
       requestedAuto = undefined

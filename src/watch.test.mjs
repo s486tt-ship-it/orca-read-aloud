@@ -2,7 +2,7 @@ import { assert, test } from 'orca/testing'
 import { execFileSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
-import { fileURLToPath } from 'node:url'
+import { nativeTools } from '../native/tools.mjs'
 import { watch } from './watch.mjs'
 
 function fixture() {
@@ -13,8 +13,8 @@ function fixture() {
   return { monitor, sent, replies, stops, emit: line => child.stdout.write(line + '\n') }
 }
 
-test('shipped helper emits every stable scan and the monitor requests one new reply', () => {
-  const exe = fileURLToPath(new URL('../native/ReplyButtons.exe', import.meta.url))
+test('the locally built helper emits every stable scan and the monitor requests one new reply', () => {
+  const exe = nativeTools().helper
   const scans = execFileSync(exe, ['--check-protocol'], { windowsHide: true, encoding: 'utf8', timeout: 8000 }).trim().split(/\r?\n/)
   const { monitor, sent, replies, stops, emit } = fixture()
   emit('SCAN sample idle old')
@@ -67,7 +67,10 @@ test('manual choices, chat switches and disabling auto invalidate stale automati
   finishPage('c')
   emit('MANUAL new ' + sample)
   emit('AUTO new ' + sample)
+  monitor.setSelection(true)
   monitor.setSelection(false)
+  monitor.setSelection(false)
+  assert.deepEqual(sent.filter(line => line.startsWith('SELECT ')), ['SELECT 1', 'SELECT 0'])
   emit('SELECT - ' + sample)
   assert.equal(sent.filter(line => line === 'READ new').length, 3)
   assert.deepEqual(replies, [['new', '示例', false]])
