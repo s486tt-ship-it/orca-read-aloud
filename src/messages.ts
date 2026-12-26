@@ -36,6 +36,7 @@ const messages: Record<string, Row> = {
   '下一段': ['下一段', 'Next', '次へ', '다음', 'Weiter', 'Siguiente', 'Suivant', 'Próxima', 'Далее', 'Sonraki'],
   '暂停': ['暫停', 'Pause', '一時停止', '일시 정지', 'Pause', 'Pausa', 'Pause', 'Pausa', 'Пауза', 'Duraklat'],
   '继续': ['繼續', 'Resume', '再開', '계속', 'Fortfahren', 'Seguir', 'Reprise', 'Retomar', 'Дальше', 'Sürdür'],
+  '重试在线语音': ['重試線上語音', 'Retry online voice', 'オンライン音声を再試行', '온라인 음성 다시 시도', 'Online-Stimme erneut versuchen', 'Reintentar voz en línea', 'Réessayer la voix en ligne', 'Tentar voz online novamente', 'Повторить с онлайн-голосом', 'Çevrimiçi sesi yeniden dene'],
   '秒': ['秒', 's', '秒', '초', 's', 's', 's', 's', 'с', 'sn'],
   '约剩': ['約剩', 'Time left', '残り約', '남은 시간', 'Restzeit', 'Quedan', 'Reste', 'Restam', 'Осталось', 'Kalan'],
   '从头播放': ['從頭播放', 'Restart', '最初から', '처음부터', 'Von vorn', 'Reiniciar', 'Recommencer', 'Reiniciar', 'Сначала', 'Baştan oynat'],

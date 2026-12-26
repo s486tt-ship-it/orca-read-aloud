@@ -110,6 +110,8 @@ function Transport({ playback, fetching, playing, config, orcaLocale }: State) {
         <Text weight="semibold">{engine === 'edge' ? voiceLabel(voice, ui).split(' · ')[0] + ' · Edge' : 'Windows · ' + languageLabel(language, ui)}</Text>
         <Text size="xs" muted>{index + 1} / {count}</Text>
       </Row>
+      {engine === 'local' && config.provider === 'edge' && !config.offlineOnly &&
+        <Button size="sm" variant="outline" icon="refresh" onPress={() => void control('retryOnline')}>{t('重试在线语音')}</Button>}
       <Row justify="between" gap="xs">
         <Text size="sm" truncate={!showMore}>{playback.preview}</Text>
         <IconButton label={t(showMore ? '收起当前段' : '展开当前段')} icon={showMore ? 'collapse' : 'expand'}

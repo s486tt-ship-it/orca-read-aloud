@@ -35,6 +35,19 @@ test('segments split a long reply into speakable chunks of at most 220 character
   assert.deepEqual(segments('   \n  '), [])
 })
 
+test('image objects and invisible remnants never form a segment, even at a length boundary', () => {
+  for (const mode of ['smart', 'body', 'full', 'code']) {
+    assert.deepEqual(segments('前文\r\n\uFFFC\r\n\uFFFC\uFFFC\r\n后文', 220, mode), ['前文', '后文'])
+    assert.deepEqual(segments('\uFFFC\u200b\uFE0F\n\uFFFC', 220, mode), [])
+    assert.deepEqual(segments('one\uFFFCtwo', 220, mode), ['one two'])
+    assert.deepEqual(segments('甲'.repeat(220) + '\uFFFC', 220, mode), ['甲'.repeat(220)])
+  }
+  for (const mode of ['smart', 'body']) {
+    assert.deepEqual(segments('甲\n🖼️\n（\uFFFC）。\n![图](picture(1).png)\n<img src="img.png">\n乙', 220, mode), ['甲', '乙'])
+  }
+  assert.deepEqual(segments('++', 220, 'code'), ['++'])
+})
+
 test('volume is a 0..300 percentage with 100 as the default', () => {
   assert.equal(volumeOf({ volume: 150 }), 150)
   assert.equal(volumeOf({ volume: 200 }), 200)
@@ -95,6 +108,35 @@ test('playback ranges follow the spoken sentence back to the original reply', as
 })
 
 const edge = { volume: 100, provider: 'edge', voice: 'test', rate: 0 }
+test('after a failed fallback, Resume and Next try Edge at the saved position or the new paragraph', async () => {
+  for (const action of ['resume', 'next']) {
+    let connected = false, snapshot
+    const attempts = []
+    const create = position => ({
+      prepare() { return connected ? 'ok.mp3' : null },
+      async play(text, file, _cfg, offset, paused) {
+        attempts.push([text, !!file, offset, paused])
+        if (file) return new Promise(() => {})
+        position(4, 10)
+        return 2
+      },
+      pause() {}, release() {}, close() {}
+    })
+    const session = speakReply('甲\n乙', edge, () => {}, () => {}, value => { snapshot = value }, create)
+    await flush()
+    assert.equal(snapshot.paused, true)
+    assert.equal(attempts.length, 3)
+    connected = true
+    session.control({ action })
+    await flush()
+    assert.deepEqual(attempts.at(-1), action === 'resume' ? ['甲', true, 0.4, false] : ['乙', true, 0, true])
+    if (action === 'next') session.control({ action: 'resume' })
+    assert.equal(snapshot.engine, 'edge')
+    assert.equal(snapshot.paused, false)
+    session()
+  }
+})
+
 test('changing language discards late synthesis and keeps the current level on fallback', async () => {
   const played = []
   let completeOld

@@ -463,6 +463,31 @@ test('workspace controls expose suspension and keep the current transport and of
   await view.unmount()
 })
 
+test('only fallback playback offers an in-place retry of the selected Edge voice', async () => {
+  const actions: string[] = []
+  const fallback = { ...initial, playing: true, message: '在线异常，已切换本地语音',
+    playback: { index: 1, count: 4, elapsed: 25, duration: 80, paused: true, preview: '样例', engine: 'local' as const } }
+  const host = mockHost({ requests: {
+    'speech.get': () => fallback,
+    'speech.control': input => {
+      actions.push(input.action)
+      return { ...fallback, revision: 1, message: 'Edge 在线语音', playback: { ...fallback.playback, engine: 'edge' as const } }
+    }
+  } })
+  const view = await mount(panel, { locale: 'zh-CN', host })
+  const retry = { text: '重试在线语音' }
+  await view.press(retry)
+  assert.deepEqual(actions, ['retryOnline'])
+  assert.equal(view.find(retry), null)
+  assert.ok(view.find({ text: '继续' }))
+  await view.post('speech.changed', { ...fallback, revision: 2, config: { ...defaults, offlineOnly: true } })
+  assert.equal(view.find(retry), null)
+  await view.post('speech.changed', { ...fallback, revision: 3, config: { ...defaults, provider: 'local' } })
+  assert.equal(view.find(retry), null)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
 test('the panel keeps the interrupted position available through Resume', async () => {
   const actions: string[] = []
   const active = { ...initial, playing: true, message: '播放中断，请点继续',

@@ -81,7 +81,8 @@ async function exercise(provider, language = 'zh-CN') {
   let current, completion
   const changes = []
   const english = language === 'en-US'
-  const text = english ? englishSample : sample
+  // Match the object replacement returned by the WebView2 image fixture.
+  const text = (english ? englishSample : sample).replace('\n', '\n\uFFFC\n')
   const voice = english ? 'en-US-JennyNeural' : 'zh-CN-XiaoxiaoNeural'
   const config = { provider, language, rate: 0, volume: 0, voice, mode: 'smart' }
   const session = speakReply(text, config, message => changes.push(message), code => { completion = code },
@@ -102,8 +103,10 @@ async function exercise(provider, language = 'zh-CN') {
     await until(() => completion != null, 30000, 'complete')
     assert.equal(current.engine, provider, changes.join(' → '))
     assert.equal(current.index, 1)
+    assert.deepEqual(current.range, { start: text.lastIndexOf('\n') + 1, end: text.length })
+    assert.ok(!changes.includes('在线异常，已切换本地语音'))
     assert.equal(completion, 0)
-    console.log('PASS ', provider, language, 'two segments, pause, resume, complete, duration', current.duration.toFixed(2), 's')
+    console.log('PASS ', provider, language, 'two segments around image, pause, resume, complete, duration', current.duration.toFixed(2), 's')
   } finally {
     session()
   }
@@ -119,6 +122,43 @@ async function exercise(provider, language = 'zh-CN') {
   assert.equal(updates, count, 'late event after cancel')
   await until(async () => (await readdir(root)).length === 0, 5000, 'audio cleanup')
   console.log('PASS ', provider, 'stop and cleanup')
+}
+
+async function checkOnlineRetry() {
+  const chinese = localLanguage === 'zh-CN'
+  const config = { provider: 'edge', language: localLanguage, rate: 0, volume: 0,
+    voice: chinese ? 'zh-CN-XiaoxiaoNeural' : 'en-US-JennyNeural' }
+  const text = (chinese ? sample : englishSample).split('\n')[0]
+  let current, completion, firstOnlineOffset, failed = false
+  const session = speakReply(text, config, () => {}, code => { completion = code }, value => { current = value },
+    onPosition => {
+      const audio = createAudio((position, duration, cues) => {
+        if (current.engine === 'edge') firstOnlineOffset ??= position / duration
+        onPosition(position, duration, cues)
+      })
+      // Fail only the initial preparation. Both players and the retry use real audio.
+      if (!failed) audio.prepare = async () => { failed = true; return null }
+      return audio
+    })
+  try {
+    await until(() => current?.elapsed > 0.35, 10000, 'local fallback')
+    assert.equal(current.engine, 'local')
+    session.control({ action: 'pause' })
+    await wait(200)
+    const offset = current.elapsed / current.duration
+    session.control({ action: 'retryOnline' })
+    await until(() => firstOnlineOffset != null, 30000, 'first paused Edge position')
+    assert.equal(current.engine, 'edge')
+    assert.equal(current.paused, true)
+    assert.ok(Math.abs(firstOnlineOffset - offset) < 0.01, 'online voice restarted the segment')
+    session.control({ action: 'resume' })
+    await until(() => completion != null, 30000, 'online retry')
+    assert.equal(completion, 0)
+    assert.equal(current.engine, 'edge')
+    console.log('PASS  local fallback and online retry from paused position')
+  } finally {
+    session()
+  }
 }
 
 async function checkWorkspaceResume() {
@@ -163,6 +203,7 @@ try {
     await checkSentenceProgress('edge', 'zh-CN')
     await exercise('edge')
     await exercise('edge', 'en-US')
+    await checkOnlineRetry()
   }
 } finally {
   await rm(root, { recursive: true, force: true, maxRetries: 6 })

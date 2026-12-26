@@ -17,6 +17,7 @@ sealed class ChatFixture : Form {
         <div class='scrollbar-sleek' role='region' aria-label='对话' style='height:280px;overflow:auto' id='chat'>
         <article class='select-text text-chat-foreground' aria-label='answer'>
         <p>第一段样例。接下来是<b>加粗</b>文字。重复的句子。重复的句子。</p>
+        <p><img width='24' height='24' alt='样例' src='data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='></p>
         <p>第二段落，含有🟢图标和一个<a href='#'>链接</a>。最后一句。</p>
         <p id='selection'>选区开头。选区末句。</p>
         <p style='width:135px;margin-top:300px'>这行样例会自动换行，框选应覆盖所有文字。</p>
@@ -100,6 +101,7 @@ static partial class Reader {
         Require(current.Answers.Count == 1, "Missing sample reply");
         var row = current.Latest;
         string text = await Task.Run(() => row.Read());
+        Require(text.Contains("\uFFFC"), "Missing UI Automation image placeholder");
         int cursor = 0;
         Rectangle previous = Rectangle.Empty;
         foreach (var sample in new[] { "第一段样例。", "接下来是加粗文字。", "重复的句子。", "重复的句子。",
@@ -143,6 +145,6 @@ static partial class Reader {
         DrawHighlight(null, Color.Empty);
         Require(!overlay.Visible, "Overlay remained on stop");
         overlay.Dispose();
-        Console.WriteLine("PASS  Chromium UIA reply, repeated sentences, links, emoji, selection, wrapping, live fill toggle, automatic and manual scrolling, HWND bounds and hide");
+        Console.WriteLine("PASS  Chromium UIA reply, repeated sentences, image, links, emoji, selection, wrapping, live fill toggle, automatic and manual scrolling, HWND bounds and hide");
     }
 }

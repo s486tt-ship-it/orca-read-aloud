@@ -48,6 +48,9 @@ function cleanText(text, mode, language) {
     }) }
   }
   replace(/\r/g, '')
+  // Chromium UI Automation exposes embedded images as object replacements.
+  // Keep a word boundary and the original UTF-16 coordinates in every mode.
+  replace(/\uFFFC+/g, ' ')
   const chinese = language.startsWith('zh')
   if (mode === 'full') return result()
   if (mode === 'code') {
@@ -59,7 +62,7 @@ function cleanText(text, mode, language) {
   replace(/^\s+|\s+$/g, '')
   replace(/```[\s\S]*?```/g, ' ')
   replace(/`([^`]+)`/dg, '$1')
-  replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+  replace(/!\[[^\]]*\]\((?:[^()]|\([^()]*\))*\)/g, ' ')
   replace(/\[([^\]]+)\]\([^)]*\)/dg, '$1')
   replace(/^[ \t]{0,3}#{1,6}[ \t]+/gm, '')
   replace(/\*\*|__|~~/g, '')
@@ -84,10 +87,15 @@ export function clean(text, mode = 'smart', language = 'zh-CN') {
 function readingParts(text, max, mode, language) {
   const { content, span } = cleanText(text, mode, language)
   if (!content) return []
+  // In prose an image can leave only punctuation, variation selectors or
+  // invisible marks. Preserve literal operators in code and verbatim text.
+  const speakable = mode === 'code' || mode === 'full'
+    ? /[^\s\p{C}\p{M}\uFFFD]/u : /[^\s\p{C}\p{M}\p{P}\uFFFD]/u
   const parts = []
   let buffer = ''
   let start = 0, cursor = 0
   function add(value, offset) {
+    if (!speakable.test(value)) return
     parts.push({ text: value, span: (from, to) => span(offset + from, offset + to) })
   }
   function flush() {
@@ -144,6 +152,10 @@ function estimate(text, rate) {
   return Math.max(0.5, (latin.length * 0.37 + rest * 0.23) / (1 + rate / 100))
 }
 
+function prefersEdge(settings) {
+  return settings.provider === 'edge' && !settings.offlineOnly
+}
+
 // A seek or fallback replaces the playback pipeline. Late completions cannot advance it.
 /** @param {((value: import('./protocol').Playback) => void)=} progress */
 export function speakReply(text, config, status, done, progress, create = createAudio) {
@@ -151,7 +163,7 @@ export function speakReply(text, config, status, done, progress, create = create
   const segmenter = new Intl.Segmenter(config.language === 'auto' ? undefined : config.language, { granularity: 'sentence' })
   const sentences = parts.map(part => sentencesOf(part.text, segmenter))
   let settings = { ...config, volume: volumeOf(config) }
-  let online = settings.provider === 'edge' && !settings.offlineOnly
+  let online = prefersEdge(settings)
   let player, seekTimer, closed = false, paused = false, parked = false, index = 0, offset = 0
   let failures = 0
   const durations = parts.map(part => estimate(part.text, settings.rate))
@@ -227,10 +239,16 @@ export function speakReply(text, config, status, done, progress, create = create
     if (dragging) seekTimer = setTimeout(launch, 120)
     else launch()
   }
+  // Explicit navigation or recovery can leave fallback. Ordinary progress and
+  // volume updates must not keep retrying a failed service.
+  function startPreferred(target, fraction = 0, dragging = false) {
+    online = prefersEdge(settings)
+    failures = 0
+    start(target, fraction, dragging)
+  }
   function fallback() {
     online = false
     failures = 0
-    status('在线异常，已切换本地语音')
     start(index, offset)
   }
   function waitForRetry() {
@@ -277,7 +295,7 @@ export function speakReply(text, config, status, done, progress, create = create
         if (!file) return fallback()
       }
       if (online) status('Edge 在线语音')
-      else if (settings.provider === 'local' || settings.offlineOnly) status('Windows 本地语音')
+      else status(prefersEdge(settings) ? '在线异常，已切换本地语音' : 'Windows 本地语音')
       const playing = audio.play(parts[index].text, file, settings, offset, paused)
       if (online && index + 1 < parts.length) next = { promise: prepare(index + 1, settings), config: settings }
       const code = await playing
@@ -298,7 +316,7 @@ export function speakReply(text, config, status, done, progress, create = create
       offset = fraction
       player.seek(fraction)
       report()
-    } else start(target, fraction, dragging)
+    } else startPreferred(target, fraction, dragging)
   }
   function seek(seconds, dragging = false) {
     let remaining = Math.max(0, Math.min(duration - 0.01, seconds))
@@ -308,32 +326,31 @@ export function speakReply(text, config, status, done, progress, create = create
   }
   function control({ action, value }) {
     if (closed || !parts.length) return
+    if (action === 'retryOnline') {
+      if (!online && prefersEdge(settings)) startPreferred(index, offset)
+      return
+    }
     if (action === 'pause' || action === 'resume') {
       paused = action === 'pause'
-      if (parked && !paused) {
-        parked = false
-        return start(index, offset)
-      }
       if (!paused && !player) {
-        failures = 0
-        return start(index, offset)
+        parked = false
+        return startPreferred(index, offset)
       }
       player?.pause(paused)
       report()
     } else if (action === 'previous') jump(Math.max(0, index - 1), 0)
-    else if (action === 'next' && index + 1 < parts.length) start(index + 1)
+    else if (action === 'next' && index + 1 < parts.length) startPreferred(index + 1)
     else if (action === 'restart') jump(0, 0)
     else if (action === 'seek' && Number.isFinite(value)) seek(duration * value / 100, true)
     else if (action === 'skip' && Number.isFinite(value)) seek(before + offset * durations[index] + value)
   }
   function configure(next) {
     const changeLanguage = settings.language !== next.language
-    const changeVoice = online && settings.voice !== next.voice
+    const changeVoice = prefersEdge(next) && settings.voice !== next.voice
+    const changeProvider = prefersEdge(settings) !== prefersEdge(next)
     settings = { ...next, volume: volumeOf(next) }
-    const lockOffline = online && (next.provider === 'local' || next.offlineOnly)
-    if (lockOffline) online = false
-    // Discard prefetched files and in-flight synthesis from the previous language.
-    if (lockOffline || changeLanguage || changeVoice) start(index, offset)
+    // Discard prefetched files and in-flight synthesis from the previous voice.
+    if (changeProvider || changeLanguage || changeVoice) startPreferred(index, offset)
     else player?.volume(settings.volume)
   }
   queueMicrotask(() => { if (!player && !parked) start(index, offset) })

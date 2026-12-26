@@ -10,6 +10,8 @@ const playing: State = {
 export default defineCheck({
   fresh: { requests: { 'speech.get': () => ({ ...initial, connection: '已连接当前聊天' }) } },
   playing: { requests: { 'speech.get': () => playing } },
+  fallback: { requests: { 'speech.get': () => ({ ...playing, message: '在线异常，已切换本地语音',
+    playback: { ...playing.playback!, engine: 'local' } }) } },
   trackingFilled: { requests: { 'speech.get': () => ({ ...playing, config: { ...playing.config, trackingFill: true } }) } },
   trackingOff: { requests: { 'speech.get': () => ({ ...playing, config: { ...playing.config, tracking: false } }) } },
   english: { requests: { 'speech.get': () => ({ ...playing, orcaLocale: 'en-GB',

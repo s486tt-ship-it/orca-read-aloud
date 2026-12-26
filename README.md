@@ -110,6 +110,10 @@ Windows 本地合成使用 System.Speech。请安装它能识别的对应语音�
 
 插件会从当前段最近的播放位置自动重试两次。如果面板提示「播放中断，请点继续」，等音频设备恢复后，在「朗读」面板点 **继续**。此时按 **Ctrl + Alt + R** 或点状态栏的「停止」会结束本次朗读并清除断点。
 
+**开发版遇到图片或临时切到 Windows 语音时怎么办？**
+
+聊天中的图片会自动跳过，直接接着读后面的文字。如果 Edge 暂时不可用，播放器会改用 Windows。网络恢复后，在播放器里点 **重试在线语音**，从当前段的原进度切回 Edge。原先暂停的朗读会保持暂停，点 **继续** 即可播放。开启「仅允许离线朗读」或主动选择 Windows 时不会显示重试按钮。
+
 **小喇叭或划词朗读没有反应怎么办？**
 
 先点「试听音色」确认语音可用。再把 Orca 切到前台，让目标回复和工具栏滚动到可见区域。选区朗读需从聊天区内开始拖选。Orca 的界面结构、虚拟列表和很快结束的回复都可能影响自动检测，可用快捷键重试。
@@ -157,6 +161,8 @@ After installation, check your voice settings and try playback.
 4. **Custom text** stays visible below the player. Type into the box or click **Paste**, then click **Read text**. Pasting replaces your draft.
 
 The panel and voice can use different languages. Pick from 63 Edge voices across 29 locales, including Mandarin, Cantonese, English and Japanese. Switching workspaces pauses playback. Returning resumes it unless you paused manually.
+
+The development version skips embedded chat images. If Edge falls back to Windows, choose **Retry online voice** to switch back at the current position. If playback was paused, press **Resume** when ready. The button stays hidden when you choose Windows or enable **Offline only**.
 
 ## 开发与验证
 

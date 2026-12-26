@@ -62,6 +62,73 @@ async function fixture(config = {}, save) {
     preparations: () => preparations, get: () => worker.request('speech.get') }
 }
 
+test('images skip synthesis, keep source offsets, and an image-only reply advances the queue', async () => {
+  const t = await fixture({ provider: 'edge', arrival: 'queue' })
+  const text = '样例。\r\n\uFFFC\r\n\uFFFC\r\n样例。'
+  t.emit('MANUAL row ' + Buffer.from(text).toString('base64'))
+  await flush()
+  const audio = t.players[0]
+  assert.equal((await t.get()).playback.count, 2)
+  assert.equal(t.preparations(), 2)
+  t.complete('a', 'image', false)
+  t.emit('AUTO image ' + Buffer.from('\uFFFC').toString('base64'))
+  t.complete('a', 'next')
+  assert.equal((await t.get()).queued, 2)
+  audio.finish(0)
+  await flush()
+  assert.equal((await t.get()).playback.engine, 'edge')
+  assert.equal(t.commands.filter(line => line.startsWith('MARK ')).at(-1),
+    'MARK row ' + text.lastIndexOf('样例。') + ' ' + text.length + ' #348BFF')
+  audio.finish(0)
+  await flush()
+  assert.equal(t.players.length, 2)
+  assert.equal(t.preparations(), 3)
+  assert.equal((await t.get()).queued, 0)
+  assert.equal((await t.get()).playback.preview, '固定样例')
+  await t.worker.deactivate()
+})
+
+test('retrying Edge preserves paused progress, respects offline locks and ignores late local events', async () => {
+  const t = await fixture({ provider: 'edge' }, async () => {})
+  const control = action => t.worker.request('speech.control', { action })
+  const configure = patch => t.worker.request('speech.configure', patch)
+  t.emit('MANUAL row ' + t.sample)
+  await flush()
+  for (let i = 0; i < 3; i++) {
+    t.players.at(-1).finish(2)
+    await flush()
+  }
+  const local = t.players.at(-1)
+  assert.equal(local.local, true)
+  local.position(8, 20)
+  await control('pause')
+  await configure({ volume: 70 })
+  assert.equal(t.players.at(-1), local)
+  await control('retryOnline')
+  await flush()
+  assert.equal(local.closed, true)
+  local.position(18, 20)
+  assert.equal((await t.get()).playback.elapsed, 8)
+  assert.equal(t.players.at(-1).local, false)
+  assert.equal(t.players.at(-1).offset, 0.4)
+  assert.equal(t.players.at(-1).paused, true)
+  assert.equal(t.players.at(-1).level, 70)
+  for (const lock of [{ offlineOnly: true }, { provider: 'local' }]) {
+    await configure(lock)
+    const count = t.preparations()
+    await control('retryOnline')
+    await flush()
+    assert.equal(t.preparations(), count)
+    assert.equal(t.players.at(-1).local, true)
+    await configure({ provider: 'edge', offlineOnly: false })
+    await flush()
+    assert.equal(t.players.at(-1).local, false)
+    assert.equal(t.players.at(-1).offset, 0.4)
+    assert.equal(t.players.at(-1).paused, true)
+  }
+  await t.worker.deactivate()
+})
+
 test('live chat tracking changes color and follows the current range without restarting audio', async () => {
   const t = await fixture({}, async () => {})
   const marks = () => t.commands.filter(line => line.startsWith('MARK '))

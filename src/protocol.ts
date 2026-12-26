@@ -1,6 +1,6 @@
 import { defaults, type Config } from './settings'
 
-export type Control = { action: 'pause' | 'resume' | 'previous' | 'next' | 'restart' | 'seek' | 'skip' | 'nextReply' | 'clearQueue' | 'stopAll'; value?: number }
+export type Control = { action: 'pause' | 'resume' | 'previous' | 'next' | 'restart' | 'seek' | 'skip' | 'retryOnline' | 'nextReply' | 'clearQueue' | 'stopAll'; value?: number }
 export type Playback = {
   index: number
   count: number
