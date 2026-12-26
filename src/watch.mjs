@@ -55,6 +55,7 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
   let child, retry, closed = false, lastChat, failures = 0
   let pendingLatest, sequence = 0, selection = true, playing = ''
   let mark = ''
+  let trackingFill = false
   let turn, requestedAuto, manualKey, latestKey
   function settleLatest(text = null) {
     if (!pendingLatest) return
@@ -85,6 +86,7 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
     send('AUTO ' + Number(enabled))
     send('SELECT ' + Number(selection))
     send('PLAY ' + playing)
+    send('FILL ' + Number(trackingFill))
     if (mark) send(mark)
     lines.on('line', line => {
       if (closed) return
@@ -145,6 +147,11 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
       if (mark === next) return
       mark = next
       send(mark || 'MARK -')
+    },
+    setTrackingFill(value) {
+      if (trackingFill === value) return
+      trackingFill = value
+      send('FILL ' + Number(value))
     },
     setSelection(value) {
       if (selection === value) return

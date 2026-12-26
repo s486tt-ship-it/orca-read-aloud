@@ -15,6 +15,8 @@ test('Orca and the panel share tracking defaults and all six color choices', () 
   const picker = settings.find(item => item.key === 'trackingColor')
   assert.equal(settings.find(item => item.key === 'tracking').default, true)
   assert.equal(defaults.tracking, true)
+  assert.equal(settings.find(item => item.key === 'trackingFill').default, false)
+  assert.equal(defaults.trackingFill, false)
   assert.equal(picker.default, defaults.trackingColor)
   assert.deepEqual(picker.enum, TRACKING_COLORS.map(item => item.value))
   assert.deepEqual(picker.enumLabels, TRACKING_COLORS.map(item => item.label))
@@ -33,6 +35,7 @@ test('all 11 settings translations are reversible and preserve commands, permiss
     for (const setting of result.contributes.settings) {
       const original = chinese.contributes.settings.find(item => item.key === setting.key)
       assert.equal(setting.title, t(original.title))
+      if (original.description) assert.equal(setting.description, t(original.description))
       assert.deepEqual(setting.enum, original.enum)
       assert.equal(setting.default, original.default)
       if (setting.enum) {

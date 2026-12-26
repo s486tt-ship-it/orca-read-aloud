@@ -29,13 +29,13 @@
 **从 GitHub 安装**
 
 1. 打开 **设置 → 插件 → 添加插件 → 从 Git URL…**。
-2. 在「仓库 URL」中粘贴 `https://github.com/s486tt-ship-it/orca-read-aloud`。Orca 会选取最新版本。要指定 3.9.1，可直接粘贴 `https://github.com/s486tt-ship-it/orca-read-aloud/releases/tag/v3.9.1`。
+2. 在「仓库 URL」中粘贴 `https://github.com/s486tt-ship-it/orca-read-aloud`。Orca 会选取最新版本。要指定 3.10.0，可直接粘贴 `https://github.com/s486tt-ship-it/orca-read-aloud/releases/tag/v3.10.0`。
 3. 核对版本和发布者，点「继续」，按提示确认权限并启用插件。
 
 **从 ZIP 压缩包安装**
 
-1. 打开 [3.9.1 发布页](https://github.com/s486tt-ship-it/orca-read-aloud/releases/tag/v3.9.1)，在 **Assets** 下下载 **Source code (zip)** 并解压。
-2. 打开 **设置 → 插件 → 添加插件 → 从文件夹…**，选择直接包含 `orca-plugin.json` 的文件夹，通常是 `orca-read-aloud-3.9.1`。
+1. 打开 [3.10.0 发布页](https://github.com/s486tt-ship-it/orca-read-aloud/releases/tag/v3.10.0)，在 **Assets** 下下载 **Source code (zip)** 并解压。
+2. 打开 **设置 → 插件 → 添加插件 → 从文件夹…**，选择直接包含 `orca-plugin.json` 的文件夹，通常是 `orca-read-aloud-3.10.0`。
 3. 确认文件夹路径和权限，按提示安装并启用。以后升级时，下载新版本并用新解压的文件夹重复以上步骤。
 
 **使用 PowerShell 安装**
@@ -50,7 +50,7 @@ orca plugin install s486tt-ship-it/orca-read-aloud
 
 ### 安装后试听
 
-打开右侧「朗读」面板，按下表准备语音，选好「朗读语言」，点「试听音色」。听到样例后，在已有回复的聊天里按 **Ctrl + Alt + R** 朗读上一条回复，再按一次停止。
+打开右侧「朗读」面板，按下表准备语音。展开「语音设置」，选好「朗读语言」、音色和语速，点「试听音色」。听到样例后，在已有回复的聊天里按 **Ctrl + Alt + R** 朗读上一条回复，再按一次停止。
 
 | 语音 | 需要准备 | 适合的场景 |
 | --- | --- | --- |
@@ -67,12 +67,12 @@ orca plugin install s486tt-ship-it/orca-read-aloud
 | 上一条回复 | 按 **Ctrl + Alt + R**，或点状态栏「朗读」。再次按下会停止播放或取消获取 |
 | 某一条旧回复 | 保持 Orca 在前台，滚动到这条回复，点击时间旁的小喇叭。再点一次停止 |
 | 选中的几句话 | 按住 **Ctrl**，在聊天区用鼠标左键拖选，松开即读。可在「高级设置」独立关闭 |
-| 当前朗读位置 | 「朗读追踪」默认开启。播放时在原对话中框出当前句，换句时若目标在屏幕外，会尝试滚动到该句。可随时关掉或修改「框选颜色」 |
-| 剪贴板里的长文 | 展开「自定义文字」，输入文字或点「一键粘贴」，再点「朗读文字」。粘贴会覆盖输入框里的草稿 |
+| 当前朗读位置 | 「朗读追踪」默认开启，在原对话中用透明底的边框标出当前句，必要时自动滚动。在「高级设置」调整「框选颜色」和「选框填充」 |
+| 剪贴板里的长文 | 在播放器下方的「自定义文字」里直接输入，或点「一键粘贴」，再点「朗读文字」。粘贴会覆盖输入框里的草稿 |
 
 ### 只听解释，还是连代码一起读？
 
-例如一条回复里有排查思路、三段命令和一张结果表。选「智能」可以听思路和表格，选「正文」只听思路。需要逐行核对命令时，切到「编程」再选中那几行。
+展开「高级设置 → 朗读模式」。例如一条回复里有排查思路、三段命令和一张结果表。选「智能」可以听思路和表格，选「正文」只听思路。需要逐行核对命令时，切到「编程」再选中那几行。
 
 | 朗读模式 | 如何处理 Markdown 和代码 |
 | --- | --- |
@@ -84,7 +84,7 @@ orca plugin install s486tt-ship-it/orca-read-aloud
 ### 切换项目、跳段和排队
 
 - **跨工作区续播**　切走时自动暂停，切回时恢复。手动暂停过的内容要点「继续」。各工作区的进度和队列保存在本次运行的内存中。若已在另一工作区播放，切回时会重新加载当前段并按原进度定位，在线语音可能再次请求该段。
-- **长文定位**　展开当前段查看文字，拖动进度条、前后跳 10 秒、切换段落或从头播放。剩余时间会随各段合成进度校正。
+- **长文定位**　展开当前段查看文字，直接拖动进度条定位。点「停止」旁的 **…** 可前后跳 10 秒、切换段落或从头播放。剩余时间会随各段合成进度校正。
 - **播放时收到新回复**　默认跳过，可在「高级设置」改成「排队朗读」或「替换自动朗读」。有待播内容时，点「下一条回复」跳过整条。手动播放优先。同一工作区换聊天会清空原队列。
 - **停止**　快捷键和「停止」只作用于当前工作区。有后台任务时，点「全部停止」可同时清除其他工作区的进度和队列。
 
@@ -92,7 +92,7 @@ orca plugin install s486tt-ship-it/orca-read-aloud
 
 提供 **29 个朗读语言及地区选项、63 个 Edge 音色、11 种面板语言**。例如可以用简体中文界面听英语技术文档，也可以把「朗读语言」设为「粤语（香港）」试听粤语。朗读语言控制原文的发音，翻译需另行完成。
 
-- 「朗读语言」和「高级设置 → 界面语言」默认都跟随 Orca，可分别指定。自动匹配依次尝试相同地区、相同语种和英语。
+- 「语音设置 → 朗读语言」和「高级设置 → 界面语言」默认都跟随 Orca，可分别指定。自动匹配依次尝试相同地区、相同语种和英语。
 - Edge 音色按语言和地区分别记忆。切换语言或音色会保留段内进度和暂停状态。面板显示当前生效的音色，Orca 设置页显示上次手动选择。
 - 音量可在 0%–300% 间实时调整，默认 100%，支持静音和恢复。放大时峰值可能失真。语速更改从后续合成段开始生效。
 
@@ -108,7 +108,7 @@ Windows 本地合成使用 System.Speech。请安装它能识别的对应语音�
 
 **读到一半中断，怎么接着听？**
 
-3.9.1 会从当前段最近的播放位置自动重试两次。如果面板提示「播放中断，请点继续」，等音频设备恢复后，在「朗读」面板点 **继续**。此时按 **Ctrl + Alt + R** 或点状态栏的「停止」会结束本次朗读并清除断点。
+插件会从当前段最近的播放位置自动重试两次。如果面板提示「播放中断，请点继续」，等音频设备恢复后，在「朗读」面板点 **继续**。此时按 **Ctrl + Alt + R** 或点状态栏的「停止」会结束本次朗读并清除断点。
 
 **小喇叭或划词朗读没有反应怎么办？**
 
@@ -116,7 +116,9 @@ Windows 本地合成使用 System.Speech。请安装它能识别的对应语音�
 
 **如何修改对话中的框选？**
 
-在「朗读」面板或 Orca 的插件设置中调整「朗读追踪」和「框选颜色」。蓝、绿、黄、橙、紫、红六种颜色可随时切换，暂停时也能改色。关掉追踪会清除框并停止自动滚动，保留语音播放和 Ctrl 选读。
+在「朗读」面板开启「朗读追踪」，展开「高级设置」，就能在「框选颜色」下方找到「选框填充」。默认关闭，只显示边框。开启后，框内会显示与边框同色的半透明底色。播放或暂停时都能切换，重新打开插件会保留选择。
+
+Orca 的插件设置中也能调整这几项。边框支持蓝、绿、黄、橙、紫、红六种颜色。关掉追踪会清除框并停止自动滚动，保留语音播放和 Ctrl 选读。
 
 追踪适用于前台聊天中的回复和 Ctrl 选区。缺少句子时间点时会框出当前朗读段。暂停时保留当前位置，停止后清除。切到其他窗口或 Orca 暂时未载入目标文字时会隐藏框。自定义文字和试听音色没有对应的聊天原文。
 
@@ -145,13 +147,14 @@ Read Aloud is an Orca plugin for 64-bit Windows. It reads completed AI responses
 Use Orca 1.4.248 or later with Git and .NET Framework 4.x. On first launch, the plugin builds two helpers locally from C# source.
 
 - **Plugin center** — Open **Settings → Plugins → All**, search for `s486tt-ship-it.read-aloud` and select **朗读** by `s486tt-ship-it`. Click **Install**, review the permissions and select **Install and enable**.
-- **Manual install** — Run `orca plugin install s486tt-ship-it/orca-read-aloud` in PowerShell and follow Orca’s approval prompt. You can also extract **Source code (zip)** from the [3.9.1 release](https://github.com/s486tt-ship-it/orca-read-aloud/releases/tag/v3.9.1). In **Settings → Plugins → Add plugin → From folder…**, select the folder containing `orca-plugin.json` and approve the installation.
+- **Manual install** — Run `orca plugin install s486tt-ship-it/orca-read-aloud` in PowerShell and follow Orca’s approval prompt. You can also extract **Source code (zip)** from the [3.10.0 release](https://github.com/s486tt-ship-it/orca-read-aloud/releases/tag/v3.10.0). In **Settings → Plugins → Add plugin → From folder…**, select the folder containing `orca-plugin.json` and approve the installation.
 
 After installation, check your voice settings and try playback.
 
 1. Open **朗读** in the sidebar. **Auto-read replies** and **Edge TTS** are on by default. Edge sends the text to Microsoft and requires Python 3 with `edge-tts`. For local synthesis, install a matching Windows voice and turn on **Offline only** before starting a chat.
-2. Pick a **Reading language** and click **Preview voice**. Press **Ctrl + Alt + R** to read the last reply or stop. Hold **Ctrl** and drag across chat text to read just the selection.
-3. **Follow reading** highlights the spoken sentence in the original chat and scrolls to it when needed. It is on by default. Pick one of six colors under **Highlight color** or turn tracking off without interrupting playback.
+2. Expand **Voice settings** to pick a **Reading language** and click **Preview voice**. Press **Ctrl + Alt + R** to read the last reply or stop. Hold **Ctrl** and drag across chat text to read just the selection.
+3. **Follow reading** outlines the spoken sentence in the original chat and scrolls to it when needed. It is on by default. Expand **Advanced** to pick a **Highlight color** or turn on **Fill highlight** for a translucent background. You can change either setting while playing or paused.
+4. **Custom text** stays visible below the player. Type into the box or click **Paste**, then click **Read text**. Pasting replaces your draft.
 
 The panel and voice can use different languages. Pick from 63 Edge voices across 29 locales, including Mandarin, Cantonese, English and Japanese. Switching workspaces pauses playback. Returning resumes it unless you paused manually.
 

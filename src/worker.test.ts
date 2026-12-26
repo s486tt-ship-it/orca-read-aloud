@@ -224,7 +224,7 @@ test('provider, voice, rate and volume changes are saved and used by the next re
   await worker.request('speech.configure', { provider: 'local', voice: 'zh-CN-YunxiNeural', rate: 20, volume: 160 })
   await worker.request('speech.start', { source: 'text', text: '试听' })
   assert.deepEqual(configs, [{ autoRead: true, provider: 'local', voice: 'zh-CN-YunxiNeural', rate: 20, volume: 160,
-    mode: 'smart', arrival: 'skip', selection: true, tracking: true, trackingColor: '#348BFF',
+    mode: 'smart', arrival: 'skip', selection: true, tracking: true, trackingColor: '#348BFF', trackingFill: false,
     offlineOnly: false, language: 'zh-CN', uiLanguage: 'auto' }])
   assert.deepEqual(worker.host.data().settings, { provider: 'local', voice: 'zh-CN-YunxiNeural', rate: 20, volume: 160 })
   await worker.request('speech.configure', { rate: 15 })
@@ -273,14 +273,18 @@ test('chat tracking persists, rejects invalid values and keeps legacy Ctrl selec
   }, { host })
   let worker = await start()
   assert.equal((await worker.request('speech.get')).config.tracking, true)
-  await worker.request('speech.configure', { tracking: false, trackingColor: '#F6C327' })
+  assert.equal((await worker.request('speech.get')).config.trackingFill, false)
+  await worker.request('speech.configure', { tracking: false, trackingColor: '#F6C327', trackingFill: true })
   await worker.request('speech.configure', { trackingColor: '#FF0000\nMARK row 0 2' })
   await worker.deactivate()
   worker = await start()
   const saved = (await worker.request('speech.get')).config
   assert.equal(saved.tracking, false)
   assert.equal(saved.trackingColor, '#F6C327')
+  assert.equal(saved.trackingFill, true)
   assert.equal(saved.selection, false)
+  await worker.request('speech.configure', { trackingFill: false })
+  assert.equal(host.data().settings.trackingFill, false)
   await worker.deactivate()
 })
 

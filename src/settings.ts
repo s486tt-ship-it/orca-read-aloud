@@ -16,6 +16,7 @@ export type Config = {
   selection: boolean
   tracking: boolean
   trackingColor: string
+  trackingFill: boolean
   offlineOnly: boolean
 }
 
@@ -59,6 +60,7 @@ export const defaults: Config = {
   selection: true,
   tracking: true,
   trackingColor: TRACKING_COLORS[0].value,
+  trackingFill: false,
   offlineOnly: false
 }
 
@@ -104,6 +106,7 @@ export function normalize(stored: Record<string, unknown>, base = defaults): Con
     selection: typeof stored.selection === 'boolean' ? stored.selection : base.selection,
     tracking: typeof stored.tracking === 'boolean' ? stored.tracking : base.tracking,
     trackingColor: TRACKING_COLORS.find(item => item.value === stored.trackingColor)?.value ?? base.trackingColor,
+    trackingFill: typeof stored.trackingFill === 'boolean' ? stored.trackingFill : base.trackingFill,
     offlineOnly: typeof stored.offlineOnly === 'boolean' ? stored.offlineOnly : base.offlineOnly
   }
 }

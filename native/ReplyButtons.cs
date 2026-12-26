@@ -446,19 +446,22 @@ static partial class Reader {
     static volatile bool selection = true;
     static string latestRequest;
     static void Send(string message) { Console.WriteLine(message); Console.Out.Flush(); }
+    static void HandleCommand(string line) {
+        if(line.StartsWith("PLAY ")) playing = line.Substring(5);
+        if(line.StartsWith("MARK ")) {
+            mark = Mark.Parse(line);
+            markChanged.Set();
+        }
+        // Styling alone must not invalidate the UIA range or repeat its scroll request.
+        if(line == "FILL 0" || line == "FILL 1") trackingFill = line == "FILL 1";
+        if(line.StartsWith("READ ")) Interlocked.Exchange(ref request, line.Substring(5));
+        if(line == "AUTO 1" || line == "AUTO 0") automatic = line == "AUTO 1";
+        if(line.StartsWith("SELECT ")) selection = line == "SELECT 1";
+        if(line.StartsWith("LATEST ")) Interlocked.Exchange(ref latestRequest, line.Substring(7));
+    }
     static void Input() {
         string line;
-        while((line = Console.ReadLine()) != null) {
-            if(line.StartsWith("PLAY ")) playing = line.Substring(5);
-            if(line.StartsWith("MARK ")) {
-                mark = Mark.Parse(line);
-                markChanged.Set();
-            }
-            if(line.StartsWith("READ ")) Interlocked.Exchange(ref request, line.Substring(5));
-            if(line == "AUTO 1" || line == "AUTO 0") automatic = line == "AUTO 1";
-            if(line.StartsWith("SELECT ")) selection = line == "SELECT 1";
-            if(line.StartsWith("LATEST ")) Interlocked.Exchange(ref latestRequest, line.Substring(7));
-        }
+        while((line = Console.ReadLine()) != null) HandleCommand(line);
         running = false;
     }
     static void Speak(Answer row, string mode) {

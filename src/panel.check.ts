@@ -10,6 +10,7 @@ const playing: State = {
 export default defineCheck({
   fresh: { requests: { 'speech.get': () => ({ ...initial, connection: '已连接当前聊天' }) } },
   playing: { requests: { 'speech.get': () => playing } },
+  trackingFilled: { requests: { 'speech.get': () => ({ ...playing, config: { ...playing.config, trackingFill: true } }) } },
   trackingOff: { requests: { 'speech.get': () => ({ ...playing, config: { ...playing.config, tracking: false } }) } },
   english: { requests: { 'speech.get': () => ({ ...playing, orcaLocale: 'en-GB',
     playback: { ...playing.playback!, preview: 'A short example of reading aloud in English.' } }) } },
@@ -20,6 +21,9 @@ export default defineCheck({
   syncError: { requests: { 'speech.get': () => ({ ...initial, orcaLocale: 'zh-CN', syncSettings: true,
     syncError: true, voiceStorageError: true }) } },
   paused: { requests: { 'speech.get': () => ({ ...playing, queued: 2, playback: { ...playing.playback!, paused: true } }) } },
+  interrupted: { requests: { 'speech.get': () => ({ ...playing, orcaLocale: 'en-US',
+    message: '播放中断，请点继续', playback: { ...playing.playback!, paused: true } }) } },
+  retrying: { requests: { 'speech.get': () => ({ ...playing, orcaLocale: 'pt-BR', message: '朗读暂时中断，正在重试' }) } },
   away: { requests: { 'speech.get': () => ({ ...initial, suspended: 1, message: '切换项目，朗读已暂停' }) } },
   returned: { requests: { 'speech.get': () => ({ ...playing, suspended: 1, message: '已返回项目，朗读保持暂停',
     playback: { ...playing.playback!, paused: true } }) } },

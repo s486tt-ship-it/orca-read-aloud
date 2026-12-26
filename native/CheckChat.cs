@@ -63,7 +63,7 @@ static partial class Reader {
         if (!ok) throw new InvalidOperationException(step);
     }
     static async Task<Rectangle> CheckRange(string key, int start, int length, string color) {
-        mark = Mark.Parse("MARK " + key + " " + start + " " + (start + length) + " " + color);
+        HandleCommand("MARK " + key + " " + start + " " + (start + length) + " " + color);
         Snapshot snapshot = null;
         for (int i = 0; i < 12; i++) {
             snapshot = await Task.Run(() => {
@@ -77,6 +77,13 @@ static partial class Reader {
         Require(snapshot.Highlight == mark && snapshot.Lines != null && snapshot.Lines.Length > 0, "Missing lines at " + start);
         DrawHighlight(snapshot.Lines, mark.Tint);
         Require(overlay.Visible, "Hidden overlay");
+        Require(overlay.Filled == trackingFill, "Incorrect initial fill");
+        var original = mark;
+        foreach (bool filled in new[] { true, false }) {
+            HandleCommand(filled ? "FILL 1" : "FILL 0");
+            DrawHighlight(snapshot.Lines, mark.Tint);
+            Require(mark == original && overlay.Visible && overlay.Filled == filled, "Fill change failed on a stationary range");
+        }
         Rectangle edges;
         Require(GetWindowRect(overlay.Handle, out edges), "Missing HWND");
         var bounds = Rectangle.FromLTRB(edges.Left, edges.Top, edges.Width, edges.Height);
@@ -86,6 +93,7 @@ static partial class Reader {
     }
     public static async Task CheckChat(IntPtr window, CoreWebView2 web) {
         host = window;
+        HandleCommand("FILL 0");
         await web.ExecuteScriptAsync("chat.scrollTop = chat.scrollHeight");
         await Task.Delay(250);
         current = await Task.Run(() => Scan(host));
@@ -115,12 +123,19 @@ static partial class Reader {
         Require(multi.Height > b.Height * 2, "Wrapped sentence was clipped");
         // Moving away manually must not be undone on the very next scan of the same mark.
         await web.ExecuteScriptAsync("chat.scrollTop = 0");
-        await Task.Delay(250);
-        var away = await Task.Run(() => {
-            var s = Scan(host);
-            LocateHighlight(s, mark);
-            return s;
-        });
+        HandleCommand("FILL 1");
+        // Offscreen WebView2 can publish the previous UIA rectangles after the DOM has scrolled.
+        Snapshot away = null;
+        for (int i = 0; i < 20; i++) {
+            await Task.Delay(100);
+            away = await Task.Run(() => {
+                var s = Scan(host);
+                LocateHighlight(s, mark);
+                return s;
+            });
+            Require(await web.ExecuteScriptAsync("chat.scrollTop") == "0", "Fill change forced a scroll");
+            if (away.Lines != null && away.Lines.Length == 0) break;
+        }
         Require(away.Lines != null && away.Lines.Length == 0, "Stale lines after scrolling away");
         await Task.Delay(200);
         Require(await web.ExecuteScriptAsync("chat.scrollTop") == "0", "Repeated scan forced a scroll");
@@ -128,6 +143,6 @@ static partial class Reader {
         DrawHighlight(null, Color.Empty);
         Require(!overlay.Visible, "Overlay remained on stop");
         overlay.Dispose();
-        Console.WriteLine("PASS  Chromium UIA reply, repeated sentences, links, emoji, selection, wrapping, automatic and manual scrolling, HWND bounds and hide");
+        Console.WriteLine("PASS  Chromium UIA reply, repeated sentences, links, emoji, selection, wrapping, live fill toggle, automatic and manual scrolling, HWND bounds and hide");
     }
 }

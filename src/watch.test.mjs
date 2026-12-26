@@ -93,6 +93,8 @@ test('sends the current text range to the native highlighter and clears it', () 
   const { monitor, sent } = fixture()
   monitor.highlight('reply-1', { start: 4, end: 9 })
   monitor.highlight('reply-1', { start: 4, end: 9 })
+  assert.deepEqual(sent.filter(line => line.startsWith('FILL ')), ['FILL 0'])
+  assert.ok(sent.indexOf('FILL 0') < sent.indexOf('MARK reply-1 4 9'))
   monitor.highlight()
   monitor.highlight()
   assert.deepEqual(sent.filter(line => line.startsWith('MARK ')), [

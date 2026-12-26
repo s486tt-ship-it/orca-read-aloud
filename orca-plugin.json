@@ -165,6 +165,13 @@
         "default": "#348BFF"
       },
       {
+        "key": "trackingFill",
+        "title": "选框填充",
+        "description": "关闭后只显示边框，框内透明。",
+        "type": "boolean",
+        "default": false
+      },
+      {
         "key": "selection",
         "title": "Ctrl 选中朗读",
         "type": "boolean",

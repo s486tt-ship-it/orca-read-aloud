@@ -28,6 +28,7 @@ type Monitor = {
   highlight?(source?: string, range?: Playback['range'], color?: string): void
   setAuto(enabled: boolean): void
   setSelection?(value: boolean): void
+  setTrackingFill?(value: boolean): void
   cancelLatest?(): void
   cancelAuto?(): void
   resetWorkspace?(): void
@@ -328,6 +329,7 @@ export function register(
     const playback = playbackConfig()
     monitor?.setAuto(config.autoRead)
     monitor?.setSelection?.(config.selection)
+    monitor?.setTrackingFill?.(config.trackingFill)
     for (const [key, reader] of background) {
       if (!config.autoRead || config.arrival !== 'queue') reader.queue.length = 0
       if ((!config.autoRead && reader.job?.auto) || (!reader.job && !reader.queue.length)) {
@@ -450,6 +452,7 @@ export function register(
       void orca.log('朗读提示：' + message)
     }, undefined, chatChange)
     monitor.setSelection?.(config.selection)
+    monitor.setTrackingFill?.(config.trackingFill)
     if (config.uiLanguage !== 'auto') bar(state.message, !!focus.job)
   }
   return () => {

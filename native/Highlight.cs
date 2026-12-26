@@ -21,6 +21,7 @@ static partial class Reader {
     }
     static volatile SelectionAnchor selected;
     static volatile Mark mark;
+    static volatile bool trackingFill = true; // Legacy workers never send FILL.
     static readonly AutoResetEvent markChanged = new AutoResetEvent(false);
 
     sealed class Mark {
@@ -146,7 +147,7 @@ static partial class Reader {
             return;
         }
         if (overlay == null) overlay = new HighlightWindow();
-        overlay.Display(lines, tint);
+        overlay.Display(lines, tint, trackingFill);
     }
 
     // A single click-through, non-activating owned window. Per-pixel alpha keeps
@@ -162,6 +163,7 @@ static partial class Reader {
         [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr obj);
         Rectangle[] previous;
         Color previousTint;
+        public bool Filled { get; private set; }
         protected override bool ShowWithoutActivation { get { return true; } }
         protected override CreateParams CreateParams {
             get {
@@ -176,9 +178,9 @@ static partial class Reader {
             StartPosition = FormStartPosition.Manual;
             AutoScaleMode = AutoScaleMode.None;
         }
-        public static void PaintLines(Graphics graphics, Rectangle[] lines, Color tint) {
+        public static void PaintLines(Graphics graphics, Rectangle[] lines, Color tint, bool filled) {
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var fill = new SolidBrush(Color.FromArgb(48, tint)))
+            using (var fill = filled ? new SolidBrush(Color.FromArgb(48, tint)) : null)
             using (var border = new Pen(Color.FromArgb(240, tint), 2f)) {
                 foreach (var line in lines) {
                     var box = Rectangle.Inflate(line, -1, -1);
@@ -189,19 +191,19 @@ static partial class Reader {
                         path.AddArc(box.Right - d, box.Bottom - d, d, d, 0, 90);
                         path.AddArc(box.Left, box.Bottom - d, d, d, 90, 90);
                         path.CloseFigure();
-                        graphics.FillPath(fill, path);
+                        if (fill != null) graphics.FillPath(fill, path);
                         graphics.DrawPath(border, path);
                     }
                 }
             }
         }
-        public void Display(Rectangle[] lines, Color tint) {
-            if (Visible && tint == previousTint && lines.SequenceEqual(previous)) return;
+        public void Display(Rectangle[] lines, Color tint, bool filled) {
+            if (Visible && filled == Filled && tint == previousTint && lines.SequenceEqual(previous)) return;
             var bounds = lines.Aggregate(Rectangle.Union);
             using (var bitmap = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppPArgb)) {
                 using (var g = Graphics.FromImage(bitmap)) {
                     g.TranslateTransform(-bounds.Left, -bounds.Top);
-                    PaintLines(g, lines, tint);
+                    PaintLines(g, lines, tint, filled);
                 }
                 var point = bounds.Location;
                 var size = bounds.Size;
@@ -223,6 +225,7 @@ static partial class Reader {
             }
             previous = lines;
             previousTint = tint;
+            Filled = filled;
             if (!Visible) Show(new WindowOwner(host));
         }
     }
@@ -239,7 +242,16 @@ static partial class Reader {
             new Rect(10, 30, 140, 18), new Rect(0, 80, 100, 18) }, new Rect(0, 0, 120, 48));
         if (lines.Length != 2 || lines[0].Left != 0 || lines[0].Right != 82 || lines[1].Right != 120 || lines[1].Bottom != 48) return false;
         using (var image = new Bitmap(120, 48, PixelFormat.Format32bppPArgb)) {
-            using (var g = Graphics.FromImage(image)) HighlightWindow.PaintLines(g, lines, colored.Tint);
+            HandleCommand("FILL 0");
+            HandleCommand("FILL 2");
+            using (var g = Graphics.FromImage(image)) HighlightWindow.PaintLines(g, lines, colored.Tint, trackingFill);
+            if (image.GetPixel(45, 12).A != 0 || image.GetPixel(45, 38).A != 0 ||
+                image.GetPixel(45, 2).A <= 120 || image.GetPixel(45, 30).A <= 120) return false;
+            HandleCommand("FILL 1");
+            using (var g = Graphics.FromImage(image)) {
+                g.Clear(Color.Transparent);
+                HighlightWindow.PaintLines(g, lines, colored.Tint, trackingFill);
+            }
             var fill = image.GetPixel(45, 12);
             return fill.A == 48 && fill.G > fill.B && fill.B > fill.R &&
                 image.GetPixel(45, 2).A > 120 && image.GetPixel(100, 12).A == 0;

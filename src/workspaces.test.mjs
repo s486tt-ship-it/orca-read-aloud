@@ -90,6 +90,30 @@ test('live chat tracking changes color and follows the current range without res
   await t.worker.deactivate()
 })
 
+test('toggling fill during playback and pause changes only the overlay, keeping the current selection', async () => {
+  const t = await fixture({ trackingFill: true }, async () => {})
+  t.emit('SELECT row ' + t.sample + ' @anchor')
+  await flush()
+  assert.equal(t.commands.filter(line => line.startsWith('FILL ')).at(-1), 'FILL 1')
+  const audio = t.players[0]
+  audio.position(6, 20)
+  const start = t.commands.length
+  await t.worker.request('speech.configure', { trackingFill: false })
+  await t.worker.request('speech.control', { action: 'pause' })
+  await t.worker.request('speech.configure', { trackingFill: true })
+  await t.worker.request('speech.configure', { trackingFill: true })
+  await t.worker.request('speech.configure', { trackingFill: 'false' })
+  assert.equal((await t.get()).config.trackingFill, true)
+  assert.deepEqual(t.commands.slice(start), ['FILL 0', 'FILL 1'])
+  assert.deepEqual(t.commands.filter(line => line.startsWith('MARK ')), ['MARK @anchor 0 4 #348BFF'])
+  const { playback } = await t.get()
+  assert.equal(playback.paused, true)
+  assert.equal(playback.elapsed, 6)
+  assert.equal(t.players.length, 1)
+  assert.equal(audio.closed, false)
+  await t.worker.deactivate()
+})
+
 test('tracking is scoped to the reply or Ctrl selection and stays off for custom text', async () => {
   const t = await fixture({ tracking: false }, async () => {})
   const marks = () => t.commands.filter(line => line.startsWith('MARK '))
