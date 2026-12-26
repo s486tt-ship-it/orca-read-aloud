@@ -41,7 +41,7 @@ sealed class ChatFixture : Form {
         addImages(12);
         </script></html>";
 
-    [STAThread] static int Main() {
+    [STAThread] static int Main(string[] args) {
         int result = 1;
         Application.EnableVisualStyles();
         using (var window = new ChatFixture { ShowInTaskbar = false, FormBorderStyle = FormBorderStyle.None,
@@ -58,7 +58,7 @@ sealed class ChatFixture : Form {
                     web.NavigationCompleted += (sender, e) => loaded.TrySetResult(e.IsSuccess);
                     web.NavigateToString(Html);
                     if (!await loaded.Task) throw new Exception("Fixture navigation failed");
-                    await Reader.CheckChat(window.Handle, web);
+                    await Reader.CheckChat(window.Handle, web, args.Contains("--long"));
                     result = 0;
                 } catch (Exception error) {
                     Console.Error.WriteLine(error);
@@ -105,6 +105,8 @@ static partial class Reader {
         for (int i = 0; i < 20; i++) {
             snapshot = await Sample();
             if (snapshot != null && snapshot.Lines.Length > 0) break;
+            DrawHighlight(null, Color.Empty);
+            Require(overlay == null || !overlay.Visible, "Stale overlay while locating");
             await Task.Delay(55);
         }
         Require(snapshot != null && snapshot.Current(current, mark) && snapshot.Lines.Length > 0, "Missing lines at " + mark.Start);
@@ -124,9 +126,11 @@ static partial class Reader {
         Require((GetWindowLong(overlay.Handle, -20) & 0x08080020) == 0x08080020, "Expected click-through non-activating layer");
         return bounds;
     }
-    static async Task CheckBounds(CoreWebView2 web, Rectangle box, string element) {
-        var values = await web.ExecuteScriptAsync("(() => { const c=chat.getBoundingClientRect(), r=document.getElementById('" +
-            element + "').getBoundingClientRect(); return [r.left-c.left,r.top-c.top,r.right-c.left,r.bottom-c.top,c.width,c.height].map(Math.round) })()");
+    static async Task CheckBounds(CoreWebView2 web, Rectangle box, string element, string substring = null) {
+        string target = substring == null ? "el" : "(function(){const r=document.createRange(), i=el.textContent.indexOf('" +
+            substring + "'); r.setStart(el.firstChild,i); r.setEnd(el.firstChild,i+" + substring.Length + "); return r})()";
+        var values = await web.ExecuteScriptAsync("(() => { const c=chat.getBoundingClientRect(), el=document.getElementById('" +
+            element + "'), r=" + target + ".getBoundingClientRect(); return [r.left-c.left,r.top-c.top,r.right-c.left,r.bottom-c.top,c.width,c.height].map(Math.round) })()");
         var rect = values.Trim('[', ']').Split(',').Select(Int32.Parse).ToArray();
         var clip = current.Clip;
         double x = clip.Width / rect[4], y = clip.Height / rect[5];
@@ -134,9 +138,107 @@ static partial class Reader {
             Math.Abs(box.Right - (clip.Left + x * rect[2])) <= 4 && Math.Abs(box.Bottom - (clip.Top + y * rect[3])) <= 4,
             "Overlay did not match " + element + " " + box + " vs " + values);
     }
-    public static async Task CheckChat(IntPtr window, CoreWebView2 web) {
+    static async Task CheckLongReply(CoreWebView2 web) {
+        await web.ExecuteScriptAsync(@"const article=document.querySelector('article');
+            article.insertAdjacentHTML('afterbegin','<p><span id=lead>这是朗读开头。</span></p><p id=longRun style=width:275px></p>');
+            longRun.textContent='这个段落用于追踪超长的一段话，超过一个屏幕。'.repeat(35)+'中间检验定位。'+'English words with different widths. '.repeat(48);
+            chat.scrollTop=chat.scrollHeight");
+        await Task.Delay(280);
+        current = await Task.Run(() => Scan(host));
+        var row = current.Latest;
+        replyText = await Task.Run(() => row.Read());
+        const string start = "这是朗读开头。", middle = "中间检验定位。";
+        int first = replyText.IndexOf(start, StringComparison.Ordinal);
+        int mid = replyText.IndexOf(middle, StringComparison.Ordinal);
+        Require(first >= 0 && mid > 700, "Missing long reply");
+        // A virtual list can restore its old offset while measuring new rows.
+        SetRange(row.Key, first, start.Length, "#20B779");
+        await Sample();
+        await Task.Delay(125);
+        Require(await web.ExecuteScriptAsync("chat.scrollTop < 300") == "true", "Opening scroll did not run");
+        await web.ExecuteScriptAsync("chat.scrollTop=chat.scrollHeight");
+        await Task.Delay(250);
+        await CheckBounds(web, await CheckCurrent(), "lead");
+        Console.WriteLine("PASS  outline recovered after the initial scroll was displaced");
+        await CheckBounds(web, await CheckRange(row.Key, mid, middle.Length, "#20B779"), "longRun", middle);
+        foreach (string away in new[] { "0", "chat.scrollHeight" }) {
+            await web.ExecuteScriptAsync("chat.scrollTop=" + away);
+            await Task.Delay(250);
+            await Sample();
+            HandleCommand("REVEAL");
+            await CheckBounds(web, await CheckCurrent(), "longRun", middle);
+        }
+        Console.WriteLine("PASS  automatic and repeated explicit reveal within a multi-screen text run");
+        // A long conversation after this run must not affect its line count.
+        await web.ExecuteScriptAsync(@"const tail=document.createElement('div');
+            tail.style.whiteSpace='pre';tail.textContent='a\n'.repeat(530);
+            chat.appendChild(tail);chat.scrollTop=chat.scrollHeight");
+        await Task.Delay(250);
+        HandleCommand("REVEAL");
+        await CheckBounds(web, await CheckCurrent(), "longRun", middle);
+        await web.ExecuteScriptAsync("tail.remove()");
+        Console.WriteLine("PASS  mixed-width run followed by over 512 lines of conversation");
+        // A lazy block elsewhere in the same reply may change its accessible
+        // label after scrolling. Never apply a stale offset to the new text.
+        await web.ExecuteScriptAsync("lead.textContent+='延迟出现的说明。';chat.scrollTop=0");
+        await Task.Delay(250);
+        HandleCommand("REVEAL");
+        await CheckBounds(web, await CheckCurrent(), "longRun", middle);
+        await web.ExecuteScriptAsync("window.originalRun=longRun.textContent;longRun.textContent+=originalRun;chat.scrollTop=0");
+        await Task.Delay(250);
+        HandleCommand("REVEAL");
+        Require(await Sample() == null && await Sample() == null && await web.ExecuteScriptAsync("chat.scrollTop") == "0",
+            "Revealed an ambiguous match");
+        await web.ExecuteScriptAsync("longRun.textContent=originalRun");
+        await web.ExecuteScriptAsync("longRun.textContent=longRun.textContent.replace('中间检验定位。','内容已被更改。'); chat.scrollTop=0");
+        await Task.Delay(250);
+        HandleCommand("REVEAL");
+        Require(await Sample() == null && await Sample() == null && await web.ExecuteScriptAsync("chat.scrollTop") == "0",
+            "Revealed a changed sentence");
+        await web.ExecuteScriptAsync("lead.textContent='这是朗读开头。';longRun.textContent=longRun.textContent.replace('内容已被更改。','中间检验定位。')");
+        await Task.Delay(250);
+        HandleCommand("REVEAL");
+        await CheckBounds(web, await CheckCurrent(), "longRun", middle);
+        Console.WriteLine("PASS  live reply reflow and changed sentence guard");
+        // The missing reply can leave a gap or be replaced by another row.
+        // Only the saved viewport hint can bring the original back.
+        foreach (bool occupied in new[] { false, true }) {
+            var previousKey = current.Latest.Key;
+            await web.ExecuteScriptAsync(@"(occupied => {
+                const live=document.querySelector('article');
+                const placeholder=occupied ? live.cloneNode(true) : document.createElement('div');
+                if(occupied) placeholder.querySelector('#longRun').textContent='临时的其他回复。'.repeat(300);
+                else placeholder.style.height=chat.scrollHeight+'px';
+                live.replaceWith(placeholder);
+                chat.scrollTop=chat.scrollHeight;
+                chat.onscroll=()=>{
+                    if(chat.scrollTop<chat.scrollHeight/2){
+                        chat.onscroll=null;
+                        placeholder.replaceWith(live.cloneNode(true));
+                    }
+                };
+            })(" + (occupied ? "true" : "false") + ")");
+            await Task.Delay(250);
+            Require(await Sample() == null && await Sample() == null && current.Answers.Count == (occupied ? 1 : 0) &&
+                await web.ExecuteScriptAsync("chat.scrollTop>chat.scrollHeight/2") == "true", "Followed or outlined a missing reply");
+            HandleCommand("REVEAL");
+            var otherChat = await Task.Run(() => Scan(host));
+            otherChat.Chat = "different";
+            Require(await Task.Run(() => tracker.Sample(otherChat, mark)) == null &&
+                await web.ExecuteScriptAsync("chat.scrollTop>chat.scrollHeight/2") == "true", "Scrolled a different conversation");
+            await CheckBounds(web, await CheckCurrent(), "longRun", middle);
+            Require(current.Latest.Key != previousKey && current.Latest.Key != row.Key, "Expected a newly mounted reply");
+        }
+        Console.WriteLine("PASS  explicit return to an unmounted reply with an empty or reused slot");
+    }
+    public static async Task CheckChat(IntPtr window, CoreWebView2 web, bool longReply) {
         host = window;
         HandleCommand("FILL 0");
+        if (longReply) {
+            await CheckLongReply(web);
+            overlay.Dispose();
+            return;
+        }
         await web.ExecuteScriptAsync("chat.scrollTop = chat.scrollHeight");
         await Task.Delay(250);
         current = await Task.Run(() => Scan(host));

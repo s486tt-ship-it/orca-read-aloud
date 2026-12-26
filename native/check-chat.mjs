@@ -20,6 +20,7 @@ try {
     ...target.sources.map(file => join(source, file)), join(source, 'CheckChat.cs')
   ], options)
   execFileSync(join(root, 'CheckChat.exe'), [], options)
+  execFileSync(join(root, 'CheckChat.exe'), ['--long'], options)
 } finally {
   await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 })
 }

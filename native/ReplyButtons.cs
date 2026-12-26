@@ -144,6 +144,7 @@ static partial class Reader {
     class Snapshot {
         public IntPtr Window;
         public string Chat = "";
+        public UI ChatPane;
         public ChatLabels Labels;
         public bool Busy;
         public Rect Clip;
@@ -191,6 +192,7 @@ static partial class Reader {
         UI pane = Ancestor(chat, e => e.Current.ClassName.StartsWith("native-chat-appearance"));
         if(pane == null) return result;
         result.Chat = Id(chat);
+        result.ChatPane = chat;
         // English and French share “Conversation”. A button or busy indicator disambiguates them.
         var chatName = chat.Current.Name;
         if (chatName != "Conversation") result.Labels = Languages.FirstOrDefault(l => l.Chat == chatName);
@@ -453,6 +455,7 @@ static partial class Reader {
         if(line == "REVEAL" && mark != null) {
             mark = mark.Revisit();
             markChanged.Set();
+            Log("tracking reveal");
         }
         // Styling alone must not invalidate the UIA range or repeat its scroll request.
         if(line == "FILL 0" || line == "FILL 1") trackingFill = line == "FILL 1";

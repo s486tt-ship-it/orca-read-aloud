@@ -68,18 +68,41 @@ static partial class Reader {
             using (var hash = SHA256.Create())
                 return Convert.ToBase64String(hash.ComputeHash(Encoding.Unicode.GetBytes(plain)));
         }
-        bool Resolve(string text, out int start, out int end) {
+        public static string Plain(string text) {
+            var plain = new StringBuilder(text.Length);
+            foreach (char c in text) if (!Layout(c)) plain.Append(c);
+            return plain.ToString();
+        }
+        // Only for the same live reply after a full fingerprint match. A
+        // lazy block can insert text elsewhere. Require the whole cue and
+        // surrounding text to occur exactly once in both versions.
+        bool MapLiveCue(string original, string plain, out int from) {
+            from = TextStart;
+            int left = Math.Max(0, TextStart - 24), right = Math.Min(original.Length, TextEnd + 24);
+            string context = original.Substring(left, right - left);
+            int match = plain.IndexOf(context, StringComparison.Ordinal);
+            if (match < 0 || plain.LastIndexOf(context, StringComparison.Ordinal) != match ||
+                original.IndexOf(context, StringComparison.Ordinal) != left ||
+                original.LastIndexOf(context, StringComparison.Ordinal) != left) return false;
+            from += match - left;
+            return true;
+        }
+        bool Resolve(string text, string verified, out int start, out int end) {
             start = Start;
             end = End;
             if (Digest == null) return end <= text.Length;
-            var plain = new StringBuilder(text.Length);
+            string plain = Plain(text);
+            int from = TextStart;
+            if (verified == null) {
+                if (plain.Length < TextEnd || Fingerprint(plain) != Digest) return false;
+            } else if (TextEnd > verified.Length || (plain != verified && !MapLiveCue(verified, plain, out from))) return false;
+            int to = from + (TextEnd - TextStart), offset = 0;
             for (int i = 0; i < text.Length; i++) {
                 if (Layout(text[i])) continue;
-                if (plain.Length == TextStart) start = i;
-                plain.Append(text[i]);
-                if (plain.Length == TextEnd) end = i + 1;
+                if (offset == from) start = i;
+                if (++offset == to) { end = i + 1; return true; }
             }
-            return plain.Length >= TextEnd && Fingerprint(plain.ToString()) == Digest;
+            return false;
         }
 
         // Chromium FindText can return the wrong run after a paragraph break.
@@ -95,9 +118,9 @@ static partial class Reader {
             }
             return actual == length;
         }
-        public TextPatternRange[] Find(TextPatternRange scope, string text) {
+        public TextPatternRange[] Find(TextPatternRange scope, string text, string verified = null) {
             int start, end;
-            if (scope == null || !Resolve(text, out start, out end)) return null;
+            if (scope == null || !Resolve(text, verified, out start, out end)) return null;
             var raw = scope.GetText(-1);
             var trimmed = raw.TrimStart();
             int leading = raw.Length - trimmed.Length;
@@ -127,16 +150,87 @@ static partial class Reader {
         }
     }
 
-    // Scroll the text run itself. Chromium may ignore ScrollIntoView on the
-    // document range, or clip offscreen runs to a single pixel at the pane edge.
-    static void Reveal(TextPatternRange range, Rect clip) {
+    static ScrollPattern ChatScroll(Snapshot s) {
+        object pattern;
+        return s.ChatPane != null && s.ChatPane.TryGetCurrentPattern(ScrollPattern.Pattern, out pattern)
+            ? (ScrollPattern)pattern : null;
+    }
+
+    // Count visual line breaks before a specific endpoint. A line move may
+    // cross the run into later replies. Keep the last in-range cursor and
+    // halve the step when we overshoot, bounding the work on huge runs.
+    static int LineBreaks(TextPatternRange run, TextPatternRange end) {
+        var cursor = run.Clone();
+        cursor.MoveEndpointByRange(Endpoint.End, run, Endpoint.Start);
+        int count = 0;
+        for (int step = 128; step > 0; step /= 2) {
+            while (true) {
+                var probe = cursor.Clone();
+                if (probe.MoveEndpointByUnit(Endpoint.End, TextUnit.Line, step) != step ||
+                    probe.CompareEndpoints(Endpoint.End, end, Endpoint.End) >= 0) break;
+                cursor = probe;
+                count += step;
+                if (count >= 4096) return -1;
+            }
+        }
+        return count;
+    }
+
+    static double RunFraction(TextPatternRange run, TextPatternRange first) {
+        int breaks = LineBreaks(run, run);
+        if (breaks > 0) {
+            int line = LineBreaks(run, first);
+            if (line >= 0 && line <= breaks) return (line + .5) / (breaks + 1);
+        }
+        // Without line navigation a character offset is just a scroll hint.
+        // Only actual text rectangles can authorize drawing the outline.
+        var prefix = run.Clone();
+        prefix.MoveEndpointByRange(Endpoint.End, first, Endpoint.Start);
+        return (double)prefix.GetText(-1).Length / Math.Max(1, run.GetText(-1).Length);
+    }
+
+    static bool StillTracking(Snapshot s, Mark target) {
+        var latest = current;
+        return target == mark && latest != null && latest.Chat == s.Chat && latest.Clip == s.Clip;
+    }
+
+    // Chromium can ignore ScrollIntoView on a text range. For a run taller
+    // than the pane, scrolling its enclosing element would center the entire
+    // paragraph. Estimate the line within that run only to move the viewport.
+    // The outline always comes from the revalidated range's real rectangles.
+    static bool ScrollToRun(Snapshot s, AutomationElement run, Rect box, TextPatternRange first, Mark target) {
+        if (box.IsEmpty || box.Height <= 1 || s.Clip.Height <= 0) return false;
+        var scroll = ChatScroll(s);
+        if (scroll == null) return false;
+        double view = scroll.Current.VerticalViewSize, position = scroll.Current.VerticalScrollPercent;
+        if (view <= 0 || view >= 100 || position < 0) return false;
+        double fraction = .5;
+        if (box.Height > s.Clip.Height) {
+            if (run.Current.ControlType != ControlType.Text) return false;
+            var doc = Ancestor(run, e => e.Current.ControlType == ControlType.Document);
+            if (doc == null) return false;
+            var whole = ((TextPattern)doc.GetCurrentPattern(TextPattern.Pattern)).RangeFromChild(run);
+            if (first.CompareEndpoints(Endpoint.Start, whole, Endpoint.Start) < 0 ||
+                first.CompareEndpoints(Endpoint.End, whole, Endpoint.End) > 0) return false;
+            fraction = RunFraction(whole, first);
+        }
+        double delta = box.Top + box.Height * fraction - (s.Clip.Top + s.Clip.Height / 2);
+        double travel = s.Clip.Height * (100 - view) / view;
+        if (!StillTracking(s, target)) return false;
+        scroll.SetScrollPercent(ScrollPattern.NoScroll, Math.Max(0, Math.Min(100, position + 100 * delta / travel)));
+        return true;
+    }
+
+    static void Reveal(TextPatternRange range, Snapshot s, Mark target, bool retry) {
         var first = range.Clone();
         first.MoveEndpointByRange(Endpoint.End, range, Endpoint.Start);
         first.MoveEndpointByUnit(Endpoint.End, TextUnit.Character, 1);
         var run = first.GetEnclosingElement();
+        var box = run == null ? Rect.Empty : run.Current.BoundingRectangle;
+        if (run != null && (retry || box.Height > s.Clip.Height) && ScrollToRun(s, run, box, first, target)) return;
+        if (!StillTracking(s, target)) return;
         object item;
-        if (run != null && run.Current.BoundingRectangle.Height <= clip.Height &&
-            run.TryGetCurrentPattern(ScrollItemPattern.Pattern, out item)) {
+        if (run != null && run.TryGetCurrentPattern(ScrollItemPattern.Pattern, out item)) {
             ((ScrollItemPattern)item).ScrollIntoView();
         } else {
             range.ScrollIntoView(true);
@@ -164,14 +258,38 @@ static partial class Reader {
         Snapshot snapshot;
         TextPatternRange[] ranges;
         Rectangle[] previous;
-        bool checkedVisibility;
+        bool seen;
+        int scrollAttempts;
+        long lastScroll;
         long resolved;
-        string chat, before, after;
+        string chat, before, after, verified;
         int slot = -1;
+        double lastVisiblePosition = ScrollPattern.NoScroll;
+        bool restored;
+
+        void RememberPosition(Snapshot s) {
+            if (slot < 0 || target.Digest == null) return;
+            try {
+                var scroll = ChatScroll(s);
+                if (scroll != null) lastVisiblePosition = scroll.Current.VerticalScrollPercent;
+            } catch (Exception) {
+                // A missing scroll pattern must not suppress a verified frame.
+            }
+        }
+
+        // Only a button press may bring a recycled row back into the DOM.
+        // This is a viewport hint, never sufficient to identify a reply.
+        void RestorePosition(Snapshot s) {
+            if (!target.Explicit || seen || restored || lastVisiblePosition < 0 || chat != s.Chat) return;
+            var scroll = ChatScroll(s);
+            if (scroll == null || !StillTracking(s, target)) return;
+            restored = true;
+            scroll.SetScrollPercent(ScrollPattern.NoScroll, lastVisiblePosition);
+        }
 
         // Virtualized replies can be recreated under a new runtime ID. Only
         // accept the exact same slot in this chat, between the same neighbors.
-        // Find also requires the complete text fingerprint before any scroll.
+        // Remounts always require a full fingerprint match.
         static string KeyAt(Snapshot s, int index) {
             return index >= 0 && index < s.Answers.Count ? s.Answers[index].Key : null;
         }
@@ -186,26 +304,41 @@ static partial class Reader {
             int index = s.Answers.FindIndex(a => a.Key == target.Source);
             if (index < 0) {
                 if (slot < 0 || target.Digest == null || slot >= s.Answers.Count ||
-                    before != KeyAt(s, slot - 1) || after != KeyAt(s, slot + 1)) return null;
+                    before != KeyAt(s, slot - 1) || after != KeyAt(s, slot + 1)) {
+                    RestorePosition(s);
+                    return null;
+                }
                 index = slot;
             }
             string text;
             var scope = s.Answers[index].TextRange(out text);
-            var found = target.Find(scope, text);
+            bool originalRow = s.Answers[index].Key == target.Source;
+            var found = target.Find(scope, text, originalRow ? verified : null);
             if (found != null) {
+                if (originalRow && verified == null && target.Digest != null) verified = Mark.Plain(text);
                 slot = index;
                 chat = s.Chat;
                 before = KeyAt(s, index - 1);
                 after = KeyAt(s, index + 1);
+            } else if (!originalRow) {
+                // The same slot can now contain an unrelated reply, even if
+                // both neighbors still match. Only restore the viewport hint.
+                RestorePosition(s);
             }
             return found;
         }
 
         public HighlightFrame Sample(Snapshot s, Mark next) {
             if (next != target) {
-                if (target == null || next == null || next.Source != target.Source || next.Digest != target.Digest) slot = -1;
+                if (target == null || next == null || next.Source != target.Source || next.Digest != target.Digest) {
+                    slot = -1;
+                    verified = null;
+                    lastVisiblePosition = ScrollPattern.NoScroll;
+                }
                 target = next;
-                checkedVisibility = false;
+                seen = false;
+                scrollAttempts = 0;
+                restored = false;
                 snapshot = null;
             }
             if (s == null || target == null || s.Chat.Length == 0 || s.Clip.IsEmpty) {
@@ -229,11 +362,16 @@ static partial class Reader {
                 }
                 var lines = VisibleLines(ranges.SelectMany(r => r.GetBoundingRectangles()), s.Clip);
                 if (target != mark) return null;
-                if (!checkedVisibility && (target.Explicit || lines.Length == 0)) {
-                    // One scroll per request. A manual scroll after this must
-                    // remain in effect, including during a pause or fill change.
-                    Reveal(ranges[0], s.Clip);
-                    checkedVisibility = true;
+                // A virtual list can restore its previous scroll offset after
+                // UIA reports success. Retry only until the first stable,
+                // visible frame. Once seen, manual scrolling always wins.
+                if (!seen && scrollAttempts < 3 &&
+                    (lines.Length == 0 || (target.Explicit && scrollAttempts == 0))) {
+                    if (scrollAttempts > 0 && Stopwatch.GetTimestamp() - lastScroll < Stopwatch.Frequency / 5) return null;
+                    ++scrollAttempts;
+                    lastScroll = Stopwatch.GetTimestamp();
+                    Reveal(ranges[0], s, target, scrollAttempts > 1);
+                    snapshot = null;
                     previous = null;
                     return null;
                 }
@@ -241,8 +379,12 @@ static partial class Reader {
                 if (previous != null && !stable) resolved = 0;
                 previous = lines;
                 if (!stable) return null;
-                checkedVisibility = true;
-                return new HighlightFrame { Target = target, Chat = s.Chat, Clip = s.Clip, Lines = lines };
+                var frame = new HighlightFrame { Target = target, Chat = s.Chat, Clip = s.Clip, Lines = lines };
+                if (lines.Length > 0 && !seen) {
+                    seen = true;
+                    RememberPosition(s);
+                }
+                return frame;
             } catch (Exception) {
                 snapshot = null;
                 ranges = null;
@@ -255,11 +397,20 @@ static partial class Reader {
     static volatile HighlightFrame highlight;
     static void TrackHighlight() {
         var tracker = new HighlightTracker();
+        string lastState = "idle";
         while (running) {
             var target = mark;
             var active = GetForegroundWindow();
             var s = target != null && (active == host || Ours(active)) && !IsIconic(host) ? current : null;
-            highlight = tracker.Sample(s, target);
+            var frame = tracker.Sample(s, target);
+            highlight = frame;
+            // Status changes only. Do not log speech text or its fingerprint.
+            string state = target == null ? "idle" : s == null ? "inactive" :
+                frame == null ? "locating" : frame.Lines.Length == 0 ? "offscreen" : "located";
+            if (state != lastState) {
+                lastState = state;
+                Log("tracking " + state);
+            }
             markChanged.WaitOne(s == null ? 175 : 45);
         }
     }
