@@ -1,9 +1,21 @@
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { nativeTools } from '../native/tools.mjs'
+
+// Lazy images can change both the number of UIA object characters and the
+// surrounding line breaks. Keep the original offsets and also identify the
+// same span in the layout-independent text, without sending the text back.
+function sourceMap(text) {
+  const offsets = new Uint32Array(text.length + 1)
+  const layout = /[\uFFFC\r\n\t ]/
+  for (let i = 0; i < text.length; i++) offsets[i + 1] = offsets[i] + Number(!layout.test(text[i]))
+  const digest = createHash('sha256').update(text.replace(/[\uFFFC\r\n\t ]/g, ''), 'utf16le').digest('base64')
+  return { text, offsets, digest }
+}
 
 // Arm only on a live turn. A newly opened history or a scrolled-in row cannot trigger speech.
 export function newTurn() {
@@ -55,6 +67,7 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
   let child, retry, closed = false, lastChat, failures = 0
   let pendingLatest, sequence = 0, selection = true, playing = ''
   let mark = ''
+  let origin
   let trackingFill = false
   let turn, requestedAuto, manualKey, latestKey
   function settleLatest(text = null) {
@@ -141,12 +154,20 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
   launch()
   return {
     playing(id) { playing = id || ''; send('PLAY ' + playing) },
-    highlight(source, range, color = '') {
+    highlight(source, range, color = '', original = '') {
       const tint = /^#[0-9a-f]{6}$/i.test(color) ? ' ' + color : ''
-      const next = source && range ? 'MARK ' + source + ' ' + range.start + ' ' + range.end + tint : ''
+      let next = source && range ? 'MARK ' + source + ' ' + range.start + ' ' + range.end + tint : ''
+      if (next && original) {
+        if (origin?.text !== original) origin = sourceMap(original)
+        const { offsets, digest } = origin
+        next += (tint ? '' : ' #348BFF') + ' ' + offsets[range.start] + ' ' + offsets[range.end] + ' ' + digest
+      } else origin = undefined
       if (mark === next) return
       mark = next
       send(mark || 'MARK -')
+    },
+    reveal() {
+      if (!closed && mark) send('REVEAL')
     },
     setTrackingFill(value) {
       if (trackingFill === value) return

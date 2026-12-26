@@ -7,6 +7,10 @@ import { defaults } from './settings.ts'
 import { watch } from './watch.mjs'
 import { speakReply } from './speech.mjs'
 
+// Independent wire fixtures for the compacted UTF-16 samples.
+const sampleSpan = ' 0 4 PHHZD9mC5hnQBHJ4zVE/H8M1m2sT5jwJaeze184l4h8='
+const twoSentences = ' F4EBbyeklgK7sWvv7XSDoqrGpt9z7N0aaHC91QlYmDU='
+
 // Exercise the production scan parser, workspace events, worker and playback loop together.
 async function fixture(config = {}, save) {
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), kill() {} })
@@ -78,7 +82,7 @@ test('images skip synthesis, keep source offsets, and an image-only reply advanc
   await flush()
   assert.equal((await t.get()).playback.engine, 'edge')
   assert.equal(t.commands.filter(line => line.startsWith('MARK ')).at(-1),
-    'MARK row ' + text.lastIndexOf('样例。') + ' ' + text.length + ' #348BFF')
+    'MARK row ' + text.lastIndexOf('样例。') + ' ' + text.length + ' #348BFF 3 6 Pu8ZKE8eHV8h6LFdDuNu9RDnuhpgFYy33zWX0loMO1o=')
   audio.finish(0)
   await flush()
   assert.equal(t.players.length, 2)
@@ -137,9 +141,9 @@ test('live chat tracking changes color and follows the current range without res
   const audio = t.players[0]
   const cues = [{ time: 0, index: 0 }, { time: 10, index: 4 }]
   audio.position(2, 20, cues)
-  assert.equal(marks().at(-1), 'MARK row 0 4 #348BFF')
+  assert.equal(marks().at(-1), 'MARK row 0 4 #348BFF 0 4' + twoSentences)
   await t.worker.request('speech.configure', { trackingColor: '#20B779' })
-  assert.equal(marks().at(-1), 'MARK row 0 4 #20B779')
+  assert.equal(marks().at(-1), 'MARK row 0 4 #20B779 0 4' + twoSentences)
   await t.worker.request('speech.configure', { tracking: false })
   assert.equal(marks().at(-1), 'MARK -')
   const count = marks().length
@@ -148,12 +152,53 @@ test('live chat tracking changes color and follows the current range without res
   await t.worker.request('speech.configure', { trackingColor: '#F04D5A' })
   assert.equal(marks().length, count)
   await t.worker.request('speech.configure', { tracking: true })
-  assert.equal(marks().at(-1), 'MARK row 4 8 #F04D5A')
+  assert.equal(marks().at(-1), 'MARK row 4 8 #F04D5A 4 8' + twoSentences)
   assert.equal((await t.get()).playback.paused, true)
   assert.equal(t.players.length, 1)
   assert.equal(audio.closed, false)
   await t.worker.request('speech.stop')
   assert.equal(marks().at(-1), 'MARK -')
+  await t.worker.deactivate()
+})
+
+test('reveal follows the latest cue, repeats during pause and never restarts or seeks the player', async () => {
+  const t = await fixture({}, async () => {})
+  const reveal = () => t.worker.request('speech.control', { action: 'reveal' })
+  await t.switchTo('A')
+  t.emit('MANUAL row ' + Buffer.from('第一句。第二句。').toString('base64'))
+  await flush()
+  const player = t.players[0]
+  const cues = [{ time: 0, index: 0 }, { time: 10, index: 4 }]
+  player.position(2, 20, cues)
+  assert.equal((await t.get()).canLocate, true)
+  await reveal()
+  player.position(12, 20, cues)
+  await t.worker.request('speech.control', { action: 'pause' })
+  const before = await t.get()
+  await reveal()
+  await reveal()
+  assert.deepEqual(await t.get(), before)
+  assert.deepEqual(t.commands.slice(-4), ['REVEAL', 'MARK row 4 8 #348BFF 4 8' + twoSentences, 'REVEAL', 'REVEAL'])
+  assert.equal(t.players.length, 1)
+  assert.ok(player.paused && !player.closed)
+  await t.switchTo('B')
+  assert.equal((await reveal()).canLocate, false)
+  await t.switchTo('A')
+  assert.equal((await reveal()).canLocate, true)
+  await t.worker.request('speech.configure', { tracking: false })
+  assert.equal((await reveal()).canLocate, false)
+  await t.worker.request('speech.stop')
+  await t.worker.request('speech.configure', { tracking: true })
+  assert.equal((await reveal()).canLocate, false)
+  t.emit('SELECT - ' + t.sample + ' @anchor')
+  await flush()
+  assert.equal((await reveal()).canLocate, true)
+  assert.deepEqual(t.commands.slice(-2), ['MARK @anchor 0 4 #348BFF' + sampleSpan, 'REVEAL'])
+  await t.worker.request('speech.stop')
+  await t.worker.request('speech.start', { source: 'text', text: '自定义文本' })
+  await flush()
+  assert.equal((await reveal()).canLocate, false)
+  assert.equal(t.commands.filter(line => line === 'REVEAL').length, 5)
   await t.worker.deactivate()
 })
 
@@ -172,7 +217,7 @@ test('toggling fill during playback and pause changes only the overlay, keeping 
   await t.worker.request('speech.configure', { trackingFill: 'false' })
   assert.equal((await t.get()).config.trackingFill, true)
   assert.deepEqual(t.commands.slice(start), ['FILL 0', 'FILL 1'])
-  assert.deepEqual(t.commands.filter(line => line.startsWith('MARK ')), ['MARK @anchor 0 4 #348BFF'])
+  assert.deepEqual(t.commands.filter(line => line.startsWith('MARK ')), ['MARK @anchor 0 4 #348BFF' + sampleSpan])
   const { playback } = await t.get()
   assert.equal(playback.paused, true)
   assert.equal(playback.elapsed, 6)
@@ -189,7 +234,7 @@ test('tracking is scoped to the reply or Ctrl selection and stays off for custom
   assert.equal(marks().length, 0)
   assert.equal(t.players.length, 1)
   await t.worker.request('speech.configure', { tracking: true })
-  assert.deepEqual(marks(), ['MARK @anchor 0 4 #348BFF'])
+  assert.deepEqual(marks(), ['MARK @anchor 0 4 #348BFF' + sampleSpan])
   t.players[0].finish(0)
   await flush()
   assert.equal(marks().at(-1), 'MARK -')
@@ -198,7 +243,7 @@ test('tracking is scoped to the reply or Ctrl selection and stays off for custom
   t.emit('LATEST 1 ' + t.sample + ' latest-row')
   await latest
   await flush()
-  assert.equal(marks().at(-1), 'MARK latest-row 0 4 #348BFF')
+  assert.equal(marks().at(-1), 'MARK latest-row 0 4 #348BFF' + sampleSpan)
   await t.worker.request('speech.stop')
   const count = marks().length
   await t.worker.request('speech.start', { source: 'text', text: '自定义文字' })
@@ -260,7 +305,7 @@ test('workspace switch preserves exact position and queue despite missing scans 
   assert.equal(t.players.length, 1)
   assert.equal(t.players[0].paused, false)
   assert.equal((await t.get()).playback.elapsed, 8)
-  assert.equal(t.commands.filter(line => line.startsWith('MARK ')).at(-1), 'MARK one 0 4 #348BFF')
+  assert.equal(t.commands.filter(line => line.startsWith('MARK ')).at(-1), 'MARK one 0 4 #348BFF' + sampleSpan)
   assert.equal((await t.get()).queued, 1)
   t.players[0].finish(0)
   await flush()

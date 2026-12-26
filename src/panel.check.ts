@@ -2,7 +2,7 @@ import { defineCheck } from 'orca/testing'
 import { initial, type State } from './protocol'
 
 const playing: State = {
-  ...initial, playing: true, message: 'Edge 在线语音', connection: '已连接当前聊天',
+  ...initial, playing: true, canLocate: true, message: 'Edge 在线语音', connection: '已连接当前聊天',
   config: { ...initial.config, rate: 10, volume: 300 }, orcaLocale: 'zh-CN',
   playback: { index: 4, count: 16, elapsed: 83, duration: 252, engine: 'edge', paused: false,
     preview: '我们可以从这里开始，先听一听新版本的朗读效果。' }
@@ -13,7 +13,8 @@ export default defineCheck({
   fallback: { requests: { 'speech.get': () => ({ ...playing, message: '在线异常，已切换本地语音',
     playback: { ...playing.playback!, engine: 'local' } }) } },
   trackingFilled: { requests: { 'speech.get': () => ({ ...playing, config: { ...playing.config, trackingFill: true } }) } },
-  trackingOff: { requests: { 'speech.get': () => ({ ...playing, config: { ...playing.config, tracking: false } }) } },
+  trackingOff: { requests: { 'speech.get': () => ({ ...playing, canLocate: false, config: { ...playing.config, tracking: false } }) } },
+  customText: { requests: { 'speech.get': () => ({ ...playing, canLocate: false }) } },
   english: { requests: { 'speech.get': () => ({ ...playing, orcaLocale: 'en-GB',
     playback: { ...playing.playback!, preview: 'A short example of reading aloud in English.' } }) } },
   japanese: { requests: { 'speech.get': () => ({ ...initial, orcaLocale: 'ja',

@@ -149,8 +149,6 @@ static partial class Reader {
         public Rect Clip;
         public List<Answer> Answers = new List<Answer>();
         public Answer Latest;
-        public Mark Highlight;
-        public Rectangle[] Lines;
     }
     static Rectangle Position(UI copy, Rect clip) {
         Rect r = copy.Current.BoundingRectangle;
@@ -452,6 +450,10 @@ static partial class Reader {
             mark = Mark.Parse(line);
             markChanged.Set();
         }
+        if(line == "REVEAL" && mark != null) {
+            mark = mark.Revisit();
+            markChanged.Set();
+        }
         // Styling alone must not invalidate the UIA range or repeat its scroll request.
         if(line == "FILL 0" || line == "FILL 1") trackingFill = line == "FILL 1";
         if(line.StartsWith("READ ")) Interlocked.Exchange(ref request, line.Substring(5));
@@ -486,11 +488,6 @@ static partial class Reader {
         while(running) {
             try {
                 var s = scan();
-                var highlight = mark;
-                if (highlight != null) {
-                    var active = GetForegroundWindow();
-                    if (active == host || Ours(active)) LocateHighlight(s, highlight);
-                }
                 current = s;
                 missed = 0;
                 string state = (s.Chat.Length == 0 ? "-" : s.Chat) + " " + (s.Busy ? "busy" : "idle") + " " +
@@ -531,7 +528,7 @@ static partial class Reader {
             if (host == IntPtr.Zero) continue;
             var fg = GetForegroundWindow();
             bool visible = current != null && current.Chat.Length > 0 && (fg == host || Ours(fg));
-            markChanged.WaitOne(visible ? 175 : IsIconic(host) ? 1000 : 450);
+            Thread.Sleep(visible ? 175 : IsIconic(host) ? 1000 : 450);
         }
     }
     static string request;
@@ -549,8 +546,9 @@ static partial class Reader {
         }
         // Our own speaker may hold the foreground for a moment while it is clicked.
         bool visible = running && s != null && (foreground == host || Ours(foreground)) && !IsIconic(host);
-        var target = visible && s.Highlight == mark ? s.Highlight : null;
-        DrawHighlight(target == null ? null : s.Lines, target == null ? Color.Empty : target.Tint);
+        var frame = highlight;
+        if (visible && frame != null && frame.Current(s, mark)) DrawHighlight(frame.Lines, frame.Target.Tint);
+        else DrawHighlight(null, Color.Empty);
         if (visible) {
             foreach(var row in s.Answers) {
                 Speaker existing;
@@ -646,6 +644,7 @@ static partial class Reader {
         Application.EnableVisualStyles();
         new Thread(Input) { IsBackground = true }.Start();
         new Thread(() => Watch(() => Scan(host))) { IsBackground = true }.Start();
+        new Thread(TrackHighlight) { IsBackground = true }.Start();
         new Thread(SelectionWatch) { IsBackground = true }.Start();
         var timer = new System.Windows.Forms.Timer { Interval = 75 };
         timer.Tick += delegate {

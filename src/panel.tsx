@@ -86,7 +86,7 @@ export function setup(ctx: PanelContext): void {
   void send(plugin.request('speech.get', { locale: env.locale }))
 }
 
-function Transport({ playback, fetching, playing, config, orcaLocale }: State) {
+function Transport({ playback, fetching, playing, canLocate, config, orcaLocale }: State) {
   const locale = orcaLocale || env.locale || 'zh-CN'
   const t = translator(config.uiLanguage, locale)
   if (!playing && !fetching) return (
@@ -131,6 +131,8 @@ function Transport({ playback, fetching, playing, config, orcaLocale }: State) {
         <IconButton label={t('更多播放控制')} tooltip={t('更多播放控制')} icon={showNavigation ? 'collapse' : 'more'}
           variant="ghost" onPress={() => set(navigation, !showNavigation)} />
       </Row>
+      {canLocate && config.tracking && <Button size="sm" variant="outline" tone="accent" icon="search"
+        onPress={() => void control('reveal')}>{t('回到朗读位置')}</Button>}
       {showNavigation && <Stack gap="xs">
         <Grid columns={2} gap="xs">
           <Button variant="ghost" size="sm" disabled={!index} onPress={() => void control('previous')}>{t('上一段')}</Button>

@@ -126,6 +126,8 @@ Orca 的插件设置中也能调整这几项。边框支持蓝、绿、黄、橙
 
 追踪适用于前台聊天中的回复和 Ctrl 选区。缺少句子时间点时会框出当前朗读段。暂停时保留当前位置，停止后清除。切到其他窗口或 Orca 暂时未载入目标文字时会隐藏框。自定义文字和试听音色没有对应的聊天原文。
 
+在 3.10.1 本地开发版中，手动滚动到别处后，点击播放器暂停、停止按钮下方的**回到朗读位置**，就能跳回当前句。暂停时也能使用，播放进度保持不变。快速滚动或图片加载时，选框会暂时隐藏，位置稳定后重新显示。
+
 <details>
 <summary>查看本机诊断信息</summary>
 
@@ -158,6 +160,7 @@ After installation, check your voice settings and try playback.
 1. Open **朗读** in the sidebar. **Auto-read replies** and **Edge TTS** are on by default. Edge sends the text to Microsoft and requires Python 3 with `edge-tts`. For local synthesis, install a matching Windows voice and turn on **Offline only** before starting a chat.
 2. Expand **Voice settings** to pick a **Reading language** and click **Preview voice**. Press **Ctrl + Alt + R** to read the last reply or stop. Hold **Ctrl** and drag across chat text to read just the selection.
 3. **Follow reading** outlines the spoken sentence in the original chat and scrolls to it when needed. It is on by default. Expand **Advanced** to pick a **Highlight color** or turn on **Fill highlight** for a translucent background. You can change either setting while playing or paused.
+   In the local 3.10.1 build, click **Back to reading position** below the playback controls to return to the current sentence after scrolling away. This also works while paused and keeps your place in the audio.
 4. **Custom text** stays visible below the player. Type into the box or click **Paste**, then click **Read text**. Pasting replaces your draft.
 
 The panel and voice can use different languages. Pick from 63 Edge voices across 29 locales, including Mandarin, Cantonese, English and Japanese. Switching workspaces pauses playback. Returning resumes it unless you paused manually.

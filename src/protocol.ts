@@ -1,6 +1,6 @@
 import { defaults, type Config } from './settings'
 
-export type Control = { action: 'pause' | 'resume' | 'previous' | 'next' | 'restart' | 'seek' | 'skip' | 'retryOnline' | 'nextReply' | 'clearQueue' | 'stopAll'; value?: number }
+export type Control = { action: 'pause' | 'resume' | 'previous' | 'next' | 'restart' | 'seek' | 'skip' | 'retryOnline' | 'nextReply' | 'clearQueue' | 'stopAll' | 'reveal'; value?: number }
 export type Playback = {
   index: number
   count: number
@@ -17,6 +17,7 @@ export type State = {
   syncSettings?: boolean
   syncError?: boolean
   playing: boolean
+  canLocate: boolean
   fetching: boolean
   settingsError: boolean
   voiceStorageError: boolean
@@ -34,6 +35,7 @@ export type State = {
 export type Source = { source: 'latest' } | { source: 'text'; text: string }
 export const initial: State = {
   playing: false,
+  canLocate: false,
   fetching: false,
   settingsError: false,
   voiceStorageError: false,

@@ -130,7 +130,7 @@ test('all Orca interface languages render playback and offline controls with mat
   for (const language of interfaceLanguages) {
     const locale = language.value
     const t = translator('auto', locale)
-    const playing = { ...initial, playing: true, message: 'Windows 本地语音',
+    const playing = { ...initial, playing: true, canLocate: true, message: 'Windows 本地语音',
       config: { ...defaults, offlineOnly: true, volume: 300 },
       playback: { index: 0, count: 2, elapsed: 1, duration: 12, paused: false, preview: 'Sample', engine: 'local' as const } }
     const host = mockHost({ requests: { 'speech.get': () => playing } })
@@ -145,6 +145,7 @@ test('all Orca interface languages render playback and offline controls with mat
     assert.ok(view.find({ text: t('一键粘贴') }))
     assert.ok(view.find({ text: t('清空') }))
     assert.ok(view.find({ label: t('更多播放控制') }))
+    assert.ok(view.find({ text: t('回到朗读位置') }))
     assert.equal(view.find({ role: 'status' })?.text, t('正在朗读'))
     await view.toggle({ label: t('语音设置') })
     assert.equal(view.valueOf({ label: labels[locale] }), 'auto')
@@ -459,6 +460,32 @@ test('workspace controls expose suspension and keep the current transport and of
   await view.press({ text: '全部停止' })
   assert.deepEqual(actions, ['stopAll'])
   assert.equal(view.find({ text: '全部停止' }), null)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})
+
+test('return to reading position is available directly during chat playback and pause only', async () => {
+  const actions: string[] = []
+  const current = { ...initial, canLocate: true, playing: true, message: '正在朗读',
+    playback: { index: 0, count: 2, elapsed: 5, duration: 18, paused: false, preview: '示例', engine: defaults.provider } }
+  const host = mockHost({ requests: {
+    'speech.get': () => current,
+    'speech.control': input => { actions.push(input.action); return current }
+  } })
+  const view = await mount(panel, { host, locale: 'zh-CN' })
+  const button = { text: '回到朗读位置' }
+  await view.press(button)
+  current.playback.paused = true
+  await view.post('speech.changed', { ...current })
+  await view.press(button)
+  assert.ok(view.find({ text: '继续' }))
+  assert.deepEqual(actions, ['reveal', 'reveal'])
+  await view.post('speech.changed', { ...current, canLocate: false })
+  assert.equal(view.find(button), null)
+  await view.post('speech.changed', { ...current, config: { ...defaults, tracking: false } })
+  assert.equal(view.find(button), null)
+  await view.post('speech.changed', initial)
+  assert.equal(view.find(button), null)
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })

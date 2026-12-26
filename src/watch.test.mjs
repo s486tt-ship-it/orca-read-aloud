@@ -103,6 +103,22 @@ test('sends the current text range to the native highlighter and clears it', () 
   monitor.close()
 })
 
+test('layout metadata matches the Windows helper and only an active mark can be revisited', () => {
+  const { monitor, sent } = fixture()
+  const start = sent.length
+  monitor.reveal()
+  monitor.highlight('key', { start: 4, end: 6 }, '#348BFF', '示例\uFFFC\n🟢')
+  monitor.reveal()
+  monitor.highlight('key', { start: 4, end: 6 }, '#348BFF', '示例\uFFFC\n🟢')
+  monitor.reveal()
+  monitor.highlight()
+  monitor.reveal()
+  assert.deepEqual(sent.slice(start), [
+    'MARK key 4 6 #348BFF 2 4 rMjWE2yPuMLuM3nXrYdc1rro8a1cH5XO49uLLMivxwU=', 'REVEAL', 'REVEAL', 'MARK -'
+  ])
+  monitor.close()
+})
+
 test('keeps the native selection anchor separate from the reply id', () => {
   const { monitor, replies, emit } = fixture()
   const sample = Buffer.from('选中的句子').toString('base64')

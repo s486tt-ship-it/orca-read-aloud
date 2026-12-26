@@ -25,7 +25,8 @@ type Monitor = {
   latest(): Promise<string | null>
   latestKey?(): string | undefined
   playing(id?: string): void
-  highlight?(source?: string, range?: Playback['range'], color?: string): void
+  highlight?(source?: string, range?: Playback['range'], color?: string, original?: string): void
+  reveal?(): void
   setAuto(enabled: boolean): void
   setSelection?(value: boolean): void
   setTrackingFill?(value: boolean): void
@@ -56,7 +57,7 @@ export function register(
   preferences: Preferences = {}
 ) {
   type Entry = { id: string; text: string }
-  type Job = { cancel: Session; id?: string; source?: string; auto: boolean; manualPause: boolean; playback: Playback | null }
+  type Job = { cancel: Session; id?: string; source?: string; original?: string; auto: boolean; manualPause: boolean; playback: Playback | null }
   type Reader = { job?: Job; queue: Entry[] }
   let voices = { ...preferences.voices }
   if (start !== safeConfig) rememberVoice(voices, start.voice)
@@ -97,6 +98,7 @@ export function register(
     if (disposed) return state
     state = {
       ...state, ...patch, config, orcaLocale, playing: !!focus.job, playback: focus.job?.playback ?? null,
+      canLocate: !!(config.tracking && focus.job?.source && focus.job.playback?.range && monitor?.reveal),
       queued: focus.queue.length, suspended: background.size, revision: state.revision + 1,
       resumeVolume: config.volume || state.resumeVolume,
       offlinePending: pendingLocks > 0 || checkingProvider, offlineError
@@ -117,7 +119,7 @@ export function register(
   }
   function syncHighlight() {
     const job = config.tracking ? focus.job : undefined
-    monitor?.highlight?.(job?.source, job?.playback?.range, config.trackingColor)
+    monitor?.highlight?.(job?.source, job?.playback?.range, config.trackingColor, job?.original)
   }
   function report(message: string) {
     monitor?.playing(focus.job?.id)
@@ -157,7 +159,7 @@ export function register(
     // Preserve the paused session but release its devices if another workspace actually plays.
     parkOthers()
     const owner = focus
-    const job: Job = { cancel: () => {}, id, source, auto, manualPause: false, playback: null }
+    const job: Job = { cancel: () => {}, id, source, original: source ? text : undefined, auto, manualPause: false, playback: null }
     owner.job = job
     report(auto ? '自动朗读中' : '正在朗读')
     job.cancel = speak(text, playbackConfig(),
@@ -292,6 +294,10 @@ export function register(
   }))
   orca.panels.handle('speech.stop', stop)
   orca.panels.handle('speech.control', (input: Control) => {
+    if (input.action === 'reveal') {
+      if (state.canLocate) monitor?.reveal?.()
+      return state
+    }
     if (input.action === 'stopAll') {
       for (const reader of background.values()) discard(reader)
       background.clear()
