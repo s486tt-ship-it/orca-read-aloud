@@ -29,13 +29,13 @@
 **从 GitHub 安装**
 
 1. 打开 **设置 → 插件 → 添加插件 → 从 Git URL…**。
-2. 在「仓库 URL」中粘贴 `https://github.com/s486tt-ship-it/orca-read-aloud`。Orca 会选取最新版本。要指定 3.10.2，可直接粘贴 `https://github.com/s486tt-ship-it/orca-read-aloud/releases/tag/v3.10.2`。
+2. 在「仓库 URL」中粘贴 `https://github.com/s486tt-ship-it/orca-read-aloud`。Orca 会选取最新版本标签。要指定 3.10.3，可在 GitHub 同步标签后使用下方 PowerShell 命令。
 3. 核对版本和发布者，点「继续」，按提示确认权限并启用插件。
 
 **从 ZIP 压缩包安装**
 
-1. 打开 [3.10.2 发布页](https://github.com/s486tt-ship-it/orca-read-aloud/releases/tag/v3.10.2)，在 **Assets** 下下载 **Source code (zip)** 并解压。
-2. 打开 **设置 → 插件 → 添加插件 → 从文件夹…**，选择直接包含 `orca-plugin.json` 的文件夹，通常是 `orca-read-aloud-3.10.2`。
+1. 在 [GitHub 标签列表](https://github.com/s486tt-ship-it/orca-read-aloud/tags) 找到 `v3.10.3` 后，下载 [3.10.3 源码 ZIP](https://github.com/s486tt-ship-it/orca-read-aloud/archive/refs/tags/v3.10.3.zip) 并解压。
+2. 打开 **设置 → 插件 → 添加插件 → 从文件夹…**，选择直接包含 `orca-plugin.json` 的文件夹，通常是 `orca-read-aloud-3.10.3`。
 3. 确认文件夹路径和权限，按提示安装并启用。以后升级时，下载新版本并用新解压的文件夹重复以上步骤。
 
 **使用 PowerShell 安装**
@@ -45,6 +45,8 @@
 ~~~powershell
 orca plugin install s486tt-ship-it/orca-read-aloud
 ~~~
+
+如需固定到 3.10.3，改用 `orca plugin install s486tt-ship-it/orca-read-aloud --ref v3.10.3`。
 
 如果 Orca 返回 `approval_required`，核对发布者 `s486tt-ship-it` 和权限，同意后执行它给出的带 `--approve` 的完整命令。通过 GitHub 安装后，可运行 `orca plugin update s486tt-ship-it.read-aloud` 更新。
 
@@ -153,7 +155,7 @@ Read Aloud is an Orca plugin for 64-bit Windows. It reads completed AI responses
 Use Orca 1.4.248 or later with Git and .NET Framework 4.x. On first launch, the plugin builds two helpers locally from C# source.
 
 - **Plugin center** — Open **Settings → Plugins → All**, search for `s486tt-ship-it.read-aloud` and select **朗读** by `s486tt-ship-it`. Click **Install**, review the permissions and select **Install and enable**.
-- **Manual install** — Run `orca plugin install s486tt-ship-it/orca-read-aloud` in PowerShell and follow Orca’s approval prompt. You can also extract **Source code (zip)** from the [3.10.2 release](https://github.com/s486tt-ship-it/orca-read-aloud/releases/tag/v3.10.2). In **Settings → Plugins → Add plugin → From folder…**, select the folder containing `orca-plugin.json` and approve the installation.
+- **Manual install** — Run `orca plugin install s486tt-ship-it/orca-read-aloud` in PowerShell and follow Orca’s approval prompt. Once the `v3.10.3` tag is on GitHub, append `--ref v3.10.3` to pin that version or extract the [3.10.3 source ZIP](https://github.com/s486tt-ship-it/orca-read-aloud/archive/refs/tags/v3.10.3.zip). In **Settings → Plugins → Add plugin → From folder…**, select the folder containing `orca-plugin.json` and approve the installation.
 
 After installation, check your voice settings and try playback.
 
