@@ -42,6 +42,7 @@ sealed class ChatFixture : Form {
         </script></html>";
 
     [STAThread] static int Main(string[] args) {
+        if (!Environment.Is64BitProcess) throw new PlatformNotSupportedException("WebView2 requires the x64 test process");
         int result = 1;
         Application.EnableVisualStyles();
         using (var window = new ChatFixture { ShowInTaskbar = false, FormBorderStyle = FormBorderStyle.None,
@@ -262,11 +263,18 @@ static partial class Reader {
         string selectionText = await Task.Run(() => { string id; return ReadSelection(out id); });
         Require(selectionText == "选区开头。选区末句。", "Missing Ctrl selection");
         await CheckBounds(web, await CheckRange(selected.Key, 5, 5, "#FF862E", selectionText), "selectedEnd");
+        await web.ExecuteScriptAsync("const sel=document.getElementById('selection'); sel.replaceWith(sel.cloneNode(true)); window.getSelection().removeAllRanges()");
+        await Task.Delay(260);
+        var rebuilt = await Sample();
+        if (rebuilt == null) rebuilt = await Sample();
+        Console.WriteLine("Ctrl selection after DOM replacement: " + (rebuilt == null ? 0 : rebuilt.Lines.Length) + " lines");
         await web.ExecuteScriptAsync("chat.scrollTop=chat.scrollHeight");
         await Task.Delay(260);
         HandleCommand("REVEAL");
         var a = await CheckCurrent();
         await CheckBounds(web, a, "selectedEnd");
+        Require(rebuilt != null && rebuilt.Lines.Length > 0, "Lost selection during DOM replacement");
+        Console.WriteLine("PASS  Ctrl selection survives DOM replacement and explicit reveal");
         var b = await CheckRange(row.Key, text.IndexOf("选区末句。", StringComparison.Ordinal), 5, "#20B779");
         Require(a == b, "Selection and reply offsets disagree");
         await CheckBounds(web, b, "selectedEnd");

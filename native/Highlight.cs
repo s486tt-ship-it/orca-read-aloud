@@ -21,6 +21,45 @@ static partial class Reader {
         public readonly string Key = "@" + Guid.NewGuid().ToString("N");
         public string Chat;
         public TextPatternRange Range;
+        string rowKey, rowDigest, selectionDigest;
+        int offset, length;
+
+        // Chromium can invalidate a cloned range when it replaces a paragraph.
+        // Save its exact ordinal in the containing reply, including repeats.
+        public void Remember(Answer row, string text) {
+            try {
+                string body;
+                var prefix = row.TextRange(out body);
+                if (prefix == null || Range.CompareEndpoints(Endpoint.Start, prefix, Endpoint.Start) < 0 ||
+                    Range.CompareEndpoints(Endpoint.End, prefix, Endpoint.End) > 0) return;
+                prefix.MoveEndpointByRange(Endpoint.End, Range, Endpoint.Start);
+                string plain = Mark.Plain(body), selection = Mark.Plain(text);
+                offset = Mark.Plain(prefix.GetText(-1).TrimStart()).Length;
+                length = selection.Length;
+                if (length == 0 || offset + length > plain.Length || plain.Substring(offset, length) != selection) return;
+                rowDigest = Mark.Fingerprint(plain);
+                selectionDigest = Mark.Fingerprint(selection);
+                rowKey = row.Key;
+            } catch (Exception) {
+                // Keep the cloned range if UIA cannot measure the reply.
+            }
+        }
+
+        public TextPatternRange[] Find(Snapshot s, Mark cue) {
+            try {
+                var live = cue.Find(Range, Range.GetText(-1).Trim());
+                if (live != null) return live;
+            } catch (Exception) {
+                // A detached range can also throw instead of returning empty text.
+            }
+            if (rowKey == null || cue.Digest != selectionDigest || cue.TextEnd > length) return null;
+            var row = s.Answers.Find(a => a.Key == rowKey);
+            if (row == null) return null;
+            string body;
+            var scope = row.TextRange(out body);
+            var mapped = new Mark { Digest = rowDigest, TextStart = offset + cue.TextStart, TextEnd = offset + cue.TextEnd };
+            return mapped.Find(scope, body);
+        }
     }
     static volatile SelectionAnchor selected;
     static volatile Mark mark;
@@ -298,7 +337,7 @@ static partial class Reader {
             if (target.Source.StartsWith("@")) {
                 var origin = selected;
                 if (origin == null || origin.Chat != s.Chat || origin.Key != target.Source) return null;
-                return target.Find(origin.Range, origin.Range.GetText(-1).Trim());
+                return origin.Find(s, target);
             }
             if (slot >= 0 && chat != s.Chat) return null;
             int index = s.Answers.FindIndex(a => a.Key == target.Source);

@@ -370,13 +370,18 @@ static partial class Reader {
                     } catch(Exception) { continue; }
                     if(first.IsEmpty) continue;
                     string id = "-";
+                    var anchor = new SelectionAnchor { Chat = snap.Chat, Range = range.Clone() };
                     foreach(var row in snap.Answers) {
                         try {
-                            if(Overlaps(first, row.Body.Current.BoundingRectangle)) { id = row.Key; break; }
+                            if(Overlaps(first, row.Body.Current.BoundingRectangle)) {
+                                id = row.Key;
+                                anchor.Remember(row, text.Trim());
+                                break;
+                            }
                         } catch(Exception) { }
                     }
                     answerId = id;
-                    selected = new SelectionAnchor { Chat = snap.Chat, Range = range.Clone() };
+                    selected = anchor;
                     return text.Trim();
                 }
             }

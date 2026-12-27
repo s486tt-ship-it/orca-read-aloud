@@ -15,7 +15,7 @@ try {
   for (const file of [core, 'WebView2Loader.dll']) await copyFile(join(sdk, file), join(root, file))
   const options = { cwd: root, stdio: 'inherit', windowsHide: true, timeout: 30000 }
   execFileSync(join(framework, 'csc.exe'), [
-    '/nologo', '/codepage:65001', '/platform:x64', '/main:ChatFixture', '/out:CheckChat.exe',
+    '/nologo', '/codepage:65001', '/platform:anycpu', '/main:ChatFixture', '/out:CheckChat.exe',
     '/reference:' + core, ...target.references.map(file => '/reference:' + join(framework, file)),
     ...target.sources.map(file => join(source, file)), join(source, 'CheckChat.cs')
   ], options)
