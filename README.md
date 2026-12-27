@@ -29,13 +29,13 @@
 **从 GitHub 安装**
 
 1. 打开 **设置 → 插件 → 添加插件 → 从 Git URL…**。
-2. 在「仓库 URL」中粘贴 `https://github.com/s486tt-ship-it/orca-read-aloud`。Orca 会选取最新版本标签。要指定 3.10.3，可在 GitHub 同步标签后使用下方 PowerShell 命令。
+2. 在「仓库 URL」中粘贴 `https://github.com/s486tt-ship-it/orca-read-aloud`。Orca 会选取最新版本标签。要指定 3.10.4，可使用下方 PowerShell 命令。
 3. 核对版本和发布者，点「继续」，按提示确认权限并启用插件。
 
 **从 ZIP 压缩包安装**
 
-1. 在 [GitHub 标签列表](https://github.com/s486tt-ship-it/orca-read-aloud/tags) 找到 `v3.10.3` 后，下载 [3.10.3 源码 ZIP](https://github.com/s486tt-ship-it/orca-read-aloud/archive/refs/tags/v3.10.3.zip) 并解压。
-2. 打开 **设置 → 插件 → 添加插件 → 从文件夹…**，选择直接包含 `orca-plugin.json` 的文件夹，通常是 `orca-read-aloud-3.10.3`。
+1. 下载 [3.10.4 源码 ZIP](https://github.com/s486tt-ship-it/orca-read-aloud/archive/refs/tags/v3.10.4.zip) 并解压。
+2. 打开 **设置 → 插件 → 添加插件 → 从文件夹…**，选择直接包含 `orca-plugin.json` 的文件夹，通常是 `orca-read-aloud-3.10.4`。
 3. 确认文件夹路径和权限，按提示安装并启用。以后升级时，下载新版本并用新解压的文件夹重复以上步骤。
 
 **使用 PowerShell 安装**
@@ -46,7 +46,7 @@
 orca plugin install s486tt-ship-it/orca-read-aloud
 ~~~
 
-如需固定到 3.10.3，改用 `orca plugin install s486tt-ship-it/orca-read-aloud --ref v3.10.3`。
+如需固定到 3.10.4，改用 `orca plugin install s486tt-ship-it/orca-read-aloud --ref v3.10.4`。
 
 如果 Orca 返回 `approval_required`，核对发布者 `s486tt-ship-it` 和权限，同意后执行它给出的带 `--approve` 的完整命令。通过 GitHub 安装后，可运行 `orca plugin update s486tt-ship-it.read-aloud` 更新。
 
@@ -85,7 +85,7 @@ orca plugin install s486tt-ship-it/orca-read-aloud
 
 ### 切换项目、跳段和排队
 
-- **跨工作区续播**　切走时自动暂停，切回时恢复。手动暂停过的内容要点「继续」。各工作区的进度和队列保存在本次运行的内存中。若已在另一工作区播放，切回时会重新加载当前段并按原进度定位，在线语音可能再次请求该段。
+- **跨工作区续播**　切走时自动暂停，切回时恢复。手动暂停过的内容要点「继续」。切回时若聊天视图已重建，插件会核对原回复并恢复选框。之前手动滚动过，仍需点「回到朗读位置」才会恢复跟随。各工作区的进度和队列保存在本次运行的内存中。若已在另一工作区播放，切回时会重新加载当前段并按原进度定位，在线语音可能再次请求该段。
 - **长文定位**　展开当前段查看文字，直接拖动进度条定位。点「停止」旁的 **…** 可前后跳 10 秒、切换段落或从头播放。剩余时间会随各段合成进度校正。
 - **播放时收到新回复**　默认跳过，可在「高级设置」改成「排队朗读」或「替换自动朗读」。有待播内容时，点「下一条回复」跳过整条。手动播放优先。同一工作区换聊天会清空原队列。
 - **停止**　快捷键和「停止」只作用于当前工作区。有后台任务时，点「全部停止」可同时清除其他工作区的进度和队列。
@@ -155,7 +155,7 @@ Read Aloud is an Orca plugin for 64-bit Windows. It reads completed AI responses
 Use Orca 1.4.248 or later with Git and .NET Framework 4.x. On first launch, the plugin builds two helpers locally from C# source.
 
 - **Plugin center** — Open **Settings → Plugins → All**, search for `s486tt-ship-it.read-aloud` and select **朗读** by `s486tt-ship-it`. Click **Install**, review the permissions and select **Install and enable**.
-- **Manual install** — Run `orca plugin install s486tt-ship-it/orca-read-aloud` in PowerShell and follow Orca’s approval prompt. Once the `v3.10.3` tag is on GitHub, append `--ref v3.10.3` to pin that version or extract the [3.10.3 source ZIP](https://github.com/s486tt-ship-it/orca-read-aloud/archive/refs/tags/v3.10.3.zip). In **Settings → Plugins → Add plugin → From folder…**, select the folder containing `orca-plugin.json` and approve the installation.
+- **Manual install** — Run `orca plugin install s486tt-ship-it/orca-read-aloud` in PowerShell and follow Orca’s approval prompt. Append `--ref v3.10.4` to pin that version or extract the [3.10.4 source ZIP](https://github.com/s486tt-ship-it/orca-read-aloud/archive/refs/tags/v3.10.4.zip). In **Settings → Plugins → Add plugin → From folder…**, select the folder containing `orca-plugin.json` and approve the installation.
 
 After installation, check your voice settings and try playback.
 
@@ -165,7 +165,7 @@ After installation, check your voice settings and try playback.
    Scroll up or down to browse while listening. Following stays paused across sentences, paragraphs and playback pauses until you click **Back to reading position**. This returns to the current sentence without changing audio progress. Each new reading uses your tracking setting.
 4. **Custom text** stays visible below the player. Type into the box or click **Paste**, then click **Read text**. Pasting replaces your draft.
 
-The panel and voice can use different languages. Pick from 63 Edge voices across 29 locales, including Mandarin, Cantonese, English and Japanese. Switching workspaces pauses playback. Returning resumes it unless you paused manually.
+The panel and voice can use different languages. Pick from 63 Edge voices across 29 locales, including Mandarin, Cantonese, English and Japanese. Switching workspaces pauses playback. Returning resumes it unless you paused manually. If the chat view was rebuilt, the plugin checks the original reply before restoring the outline. If you scrolled away, select **Back to reading position** to resume following.
 
 Read Aloud skips embedded chat images. If Edge falls back to Windows, choose **Retry online voice** to switch back at the current position. If playback was paused, press **Resume** when ready. The button stays hidden when you choose Windows or enable **Offline only**.
 
