@@ -72,7 +72,9 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
   const sessions = new WeakMap()
   let session, nextSession = 0
   function sendSession() {
-    if (session) send('SESSION ' + session.id + ' ' + Number(session.detached))
+    if (!session) return
+    send('SESSION ' + session.id + ' ' + Number(session.detached))
+    if (session.returning) send('RESTORE ' + session.id)
   }
   let origin
   let trackingFill = false
@@ -205,6 +207,9 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
       turn('-', 'idle', '-', enabled)
     },
     resetWorkspace() {
+      // Only a host workspace event parks a job. A SCAN change alone may
+      // be a different conversation containing a copy of the same answer.
+      if (session) session.returning = true
       lastChat = manualKey = requestedAuto = undefined
       settleLatest()
       turn('-', 'idle', '-', enabled)

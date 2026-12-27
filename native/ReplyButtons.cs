@@ -463,6 +463,9 @@ static partial class Reader {
                 markChanged.Set();
             }
         }
+        if(line == "RESTORE " + follow.Id && follow.Id > 0 && mark == null) {
+            follow = new FollowSession(follow.Id, follow.Detached, null, new WorkspaceReturn(current));
+        }
         if(line.StartsWith("MARK ")) {
             mark = Mark.Parse(line);
             markChanged.Set();
@@ -528,7 +531,8 @@ static partial class Reader {
                     if(foreground == host || Ours(foreground)) {
                         var target = s.Answers.Find(a => a.Key == key);
                         if(target != null) {
-                            if(key == playing) { Log("stop " + key); Send("STOP " + key); }
+                            string original = playing;
+                            if(key == follow.RowKey(s, original)) { Log("stop " + key); Send("STOP " + original); }
                             else Speak(target, "MANUAL");
                         } else {
                             Log("click " + key + " not in snapshot (" + s.Answers.Count + " rows)");
@@ -597,8 +601,9 @@ static partial class Reader {
                 }
                 wanted.Add(row.Key);
                 if(b.Bounds != row.Bounds) { Log("move " + row.Key + " " + b.Bounds + " -> " + row.Bounds); b.Bounds = row.Bounds; }
-                if(b.Playing == (row.Key == playing)) b.HoldUntil = DateTime.MinValue;
-                else if(DateTime.UtcNow > b.HoldUntil) b.SetPlaying(row.Key == playing);
+                bool isPlaying = row.Key == follow.RowKey(s, playing);
+                if(b.Playing == isPlaying) b.HoldUntil = DateTime.MinValue;
+                else if(DateTime.UtcNow > b.HoldUntil) b.SetPlaying(isPlaying);
                 if(!b.Visible) { b.Show(new WindowOwner(host)); Log("show " + row.Key + " bounds=" + row.Bounds + " handle=" + b.Handle); }
             }
         }

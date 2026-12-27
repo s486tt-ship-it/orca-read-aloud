@@ -331,6 +331,43 @@ static partial class Reader {
         HandleCommand("REVEAL");
         await CheckBounds(web, await CheckCurrent(), "selectedEnd");
         HandleCommand("MARK -");
+        await Sample();
+        const string remount = "chat.replaceWith(chat.cloneNode(true));chat.scrollTop=0";
+        await web.ExecuteScriptAsync(remount);
+        await Task.Delay(260);
+        HandleCommand("SESSION 3 1");
+        HandleCommand("RESTORE 3");
+        SetRange(selected.Key, 5, 5, color, selectionText);
+        await HoldPosition(web, "Ctrl selection after workspace return");
+        HandleCommand("REVEAL");
+        await CheckBounds(web, await CheckCurrent(), "selectedEnd");
+
+        HandleCommand("SESSION 4 0");
+        string source = current.Latest.Key;
+        await CheckBounds(web, await CheckRange(source, end, 5, color), "next");
+        foreach (bool detached in new[] { false, true }) {
+            if (detached) await Gesture(web, "0");
+            var oldView = current;
+            HandleCommand("MARK -");
+            Require(await Sample() == null, "Left an outline in another workspace");
+            await web.ExecuteScriptAsync(remount);
+            await Task.Delay(260);
+            HandleCommand(detached ? "SESSION 4 1" : "SESSION 4 0");
+            HandleCommand("RESTORE 4");
+            SetRange(source, end, 5, color);
+            if (detached) {
+                await HoldPosition(web, "workspace return while browsing");
+                HandleCommand("REVEAL");
+            }
+            await CheckBounds(web, await CheckCurrent(), "next");
+            Require(current.Chat != oldView.Chat && current.Latest.Key != oldView.Latest.Key &&
+                follow.RowKey(current, source) == current.Latest.Key, "Workspace return lost the playing row");
+            Require(!follow.CanScroll(oldView, mark), "Old pane retained scroll permission");
+            await CheckBounds(web, await CheckRange(source, top, 5, color), "selectedEnd");
+            await CheckBounds(web, await CheckRange(source, end, 5, color), "next");
+        }
+        HandleCommand("MARK -");
+        Console.WriteLine("PASS  repeated workspace return, selection, browsing, reveal and next cue");
     }
     public static async Task CheckChat(IntPtr window, CoreWebView2 web, string[] args) {
         host = window;

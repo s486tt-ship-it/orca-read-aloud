@@ -69,23 +69,29 @@ static partial class Reader {
     sealed class FollowSession {
         public readonly int Id;
         public volatile bool Detached;
+        public readonly WorkspaceReturn Return;
         volatile string chat;
         Rect clip;
         double top, height;
         long pendingUntil;
         string reference;
 
-        public FollowSession(int id, bool detached, string conversation = null) {
+        public FollowSession(int id, bool detached, string conversation = null, WorkspaceReturn returning = null) {
             Id = id;
             Detached = detached;
             chat = conversation;
+            Return = returning;
         }
 
-        public FollowSession Resume() { return new FollowSession(Id, false, chat); }
+        public FollowSession Resume() { return new FollowSession(Id, false, chat, Return); }
+
+        public string RowKey(Snapshot s, string original) {
+            return Return == null ? original : Return.RowKey(s, original);
+        }
 
         // Prefer the pane, even if the reply has been virtualized. For a host
         // without ScrollPattern use the moving edge of the same reply only.
-        static bool Measure(Snapshot s, Mark cue, out double y, out double extent, out string key) {
+        bool Measure(Snapshot s, Mark cue, out double y, out double extent, out string key) {
             var scroll = ChatScroll(s);
             if (scroll != null) {
                 double view = scroll.Current.VerticalViewSize, position = scroll.Current.VerticalScrollPercent;
@@ -97,7 +103,7 @@ static partial class Reader {
                 }
             }
             var anchor = selected;
-            string rowKey = anchor != null && anchor.Key == cue.Source ? anchor.RowKey : cue.Source;
+            string rowKey = RowKey(s, anchor != null && anchor.Key == cue.Source ? anchor.RowKey : cue.Source);
             key = rowKey;
             var row = s.Answers.Find(a => a.Key == rowKey);
             var bounds = row == null ? Rect.Empty : row.Body.Current.BoundingRectangle;
@@ -110,7 +116,8 @@ static partial class Reader {
             if (Detached || cue != mark || this != follow) return;
             if (chat == null) {
                 var anchor = selected;
-                if (!s.Answers.Any(a => a.Key == cue.Source) &&
+                string rowKey = RowKey(s, anchor != null && anchor.Key == cue.Source ? anchor.RowKey : cue.Source);
+                if (!s.Answers.Any(a => a.Key == rowKey) &&
                     !(anchor != null && anchor.Key == cue.Source && anchor.Chat == s.Chat)) return;
                 chat = s.Chat;
             }

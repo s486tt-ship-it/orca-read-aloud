@@ -23,6 +23,7 @@ static partial class Reader {
         public TextPatternRange Range;
         string rowKey, rowDigest, selectionDigest;
         public string RowKey { get { return rowKey; } }
+        public string RowDigest { get { return rowDigest; } }
         int offset, length;
 
         // Chromium can invalidate a cloned range when it replaces a paragraph.
@@ -47,14 +48,17 @@ static partial class Reader {
         }
 
         public TextPatternRange[] Find(Snapshot s, Mark cue) {
+            string key = follow.RowKey(s, rowKey);
             try {
-                var live = cue.Find(Range, Range.GetText(-1).Trim());
-                if (live != null) return live;
+                if (Chat == s.Chat && key == rowKey) {
+                    var live = cue.Find(Range, Range.GetText(-1).Trim());
+                    if (live != null) return live;
+                }
             } catch (Exception) {
                 // A detached range can also throw instead of returning empty text.
             }
             if (rowKey == null || cue.Digest != selectionDigest || cue.TextEnd > length) return null;
-            var row = s.Answers.Find(a => a.Key == rowKey);
+            var row = s.Answers.Find(a => a.Key == key);
             if (row == null) return null;
             string body;
             var scope = row.TextRange(out body);
@@ -270,6 +274,76 @@ static partial class Reader {
         }
     }
 
+    // The host restored this exact job. Its old UIA IDs can all be gone,
+    // including both neighbors. Never infer a return from a new chat alone.
+    sealed class WorkspaceReturn {
+        Snapshot previous;
+        string candidate, chat, original;
+        volatile string replacement;
+        long retryAt;
+        Mark lastRequest;
+
+        public WorkspaceReturn(Snapshot stale) { previous = stale; }
+
+        public string RowKey(Snapshot s, string key) {
+            string row = replacement;
+            return row != null && s.Chat == chat && original == key ? row : key;
+        }
+
+        static string Digest(Answer row) {
+            string text;
+            return row.TextRange(out text) == null || text.Length == 0 ? null : Mark.Fingerprint(Mark.Plain(text));
+        }
+
+        public bool Ready(Snapshot s, Mark cue, Func<Answer, string> fingerprint = null) {
+            // An unresolved or ambiguous return must not keep looking in
+            // other conversations the user opens later in this workspace.
+            if (chat != null && chat != s.Chat) return false;
+            if (replacement != null) return true;
+            string key = cue.Source, digest = cue.Digest;
+            if (key.StartsWith("@")) {
+                var anchor = selected;
+                if (anchor == null || anchor.Key != key) return false;
+                // A selection spanning several rows only has its live range.
+                if (anchor.RowKey == null) return anchor.Chat == s.Chat;
+                key = anchor.RowKey;
+                digest = anchor.RowDigest;
+            }
+            if (key == null || digest == null) return false;
+            // The workspace event can arrive before UIA drops the departing
+            // view. Require two new scans of one pane before looking for text.
+            if (s == previous) return false;
+            previous = s;
+            if (candidate != s.Chat) { candidate = s.Chat; return false; }
+            if (s.Answers.Count == 0) return false;
+            chat = s.Chat;
+            var match = s.Answers.Find(a => a.Key == key);
+            if (match == null) {
+                // Avoid rereading a virtualized list at the scan rate. A user
+                // request can always retry immediately, even while paused.
+                long now = Stopwatch.GetTimestamp();
+                if (now < retryAt && !(cue.Explicit && cue != lastRequest)) return false;
+                lastRequest = cue;
+                retryAt = now + Stopwatch.Frequency;
+                // Reject duplicate replies and incomplete scans. The normal
+                // range resolver checks the exact digest again before drawing.
+                if (fingerprint == null) fingerprint = Digest;
+                foreach (var row in s.Answers) {
+                    string actual = fingerprint(row);
+                    if (actual == null) return false;
+                    if (actual != digest) continue;
+                    if (match != null) return false;
+                    match = row;
+                }
+            }
+            if (match == null) return false;
+            previous = null;
+            original = key;
+            replacement = match.Key;
+            return true;
+        }
+    }
+
     sealed class HighlightFrame {
         public Mark Target;
         public string Chat;
@@ -288,6 +362,7 @@ static partial class Reader {
     // scans, while sampling the geometry more often than the toolbar scan.
     sealed class HighlightTracker {
         Mark target;
+        WorkspaceReturn returning;
         Snapshot snapshot;
         TextPatternRange[] ranges;
         Rectangle[] previous;
@@ -329,11 +404,12 @@ static partial class Reader {
         TextPatternRange[] Resolve(Snapshot s) {
             if (target.Source.StartsWith("@")) {
                 var origin = selected;
-                if (origin == null || origin.Chat != s.Chat || origin.Key != target.Source) return null;
+                if (origin == null || origin.Key != target.Source || (origin.Chat != s.Chat && returning == null)) return null;
                 return origin.Find(s, target);
             }
             if (slot >= 0 && chat != s.Chat) return null;
-            int index = s.Answers.FindIndex(a => a.Key == target.Source);
+            string key = follow.RowKey(s, target.Source);
+            int index = s.Answers.FindIndex(a => a.Key == key);
             if (index < 0) {
                 if (slot < 0 || target.Digest == null || slot >= s.Answers.Count ||
                     before != KeyAt(s, slot - 1) || after != KeyAt(s, slot + 1)) {
@@ -344,7 +420,7 @@ static partial class Reader {
             }
             string text;
             var scope = s.Answers[index].TextRange(out text);
-            bool originalRow = s.Answers[index].Key == target.Source;
+            bool originalRow = s.Answers[index].Key == key;
             var found = target.Find(scope, text, originalRow ? verified : null);
             if (found != null) {
                 if (originalRow && verified == null && target.Digest != null) verified = Mark.Plain(text);
@@ -361,12 +437,14 @@ static partial class Reader {
         }
 
         public HighlightFrame Sample(Snapshot s, Mark next) {
-            if (next != target) {
-                if (target == null || next == null || next.Source != target.Source || next.Digest != target.Digest) {
+            var session = follow;
+            if (next != target || returning != session.Return) {
+                if (returning != session.Return || target == null || next == null || next.Source != target.Source || next.Digest != target.Digest) {
                     slot = -1;
                     verified = null;
                     lastVisiblePosition = ScrollPattern.NoScroll;
                 }
+                returning = session.Return;
                 target = next;
                 seen = false;
                 scrollAttempts = 0;
@@ -380,7 +458,8 @@ static partial class Reader {
                 return null;
             }
             try {
-                follow.Observe(s, target);
+                if (returning != null && !returning.Ready(s, target)) return null;
+                session.Observe(s, target);
                 // Large conversations can take much longer than one scan
                 // interval. Don't keep using a range until that scan finishes.
                 if (snapshot != s || Stopwatch.GetTimestamp() - resolved >= Stopwatch.Frequency / 4) {
@@ -560,6 +639,38 @@ static partial class Reader {
         }
     }
 
+    static bool CheckWorkspaceReturn() {
+        const string digest = "rMjWE2yPuMLuM3nXrYdc1rro8a1cH5XO49uLLMivxwU=";
+        const string command = "MARK old 4 6 #348BFF 2 4 " + digest;
+        Func<string, Snapshot> view = pane => new Snapshot { Chat = pane, Answers = {
+            new Answer { Key = "neighbor" }, new Answer { Key = "new" } } };
+        Func<Answer, string> unique = row => row.Key == "new" ? digest : "different";
+        current = view("leaving");
+        HandleCommand("SESSION 11 1");
+        HandleCommand("RESTORE 10");
+        if (follow.Return != null) return false;
+        HandleCommand("RESTORE 11");
+        HandleCommand(command);
+        var pending = follow.Return;
+        var first = view("returned");
+        if (pending == null || pending.Ready(current, mark, unique) || pending.Ready(first, mark, unique) ||
+            pending.Ready(first, mark, unique) || pending.Ready(view("returned"), mark, row => digest)) return false;
+        // Repeated explicit requests must not bypass content or uniqueness checks.
+        if (pending.Ready(view("unrelated"), mark.Revisit(), unique) ||
+            pending.Ready(view("unrelated"), mark.Revisit(), unique) ||
+            pending.Ready(view("returned"), mark.Revisit(), row => "changed") ||
+            pending.Ready(view("returned"), mark.Revisit(), row => row.Key == "new" ? digest : null)) return false;
+        var mounted = view("returned");
+        if (!pending.Ready(mounted, mark.Revisit(), unique) || !follow.Detached ||
+            follow.RowKey(mounted, "old") != "new" || follow.RowKey(mounted, "neighbor") != "neighbor" ||
+            pending.Ready(current, mark, unique) || follow.RowKey(current, "old") != "old") return false;
+        follow = follow.Resume();
+        if (follow.Detached || follow.Return != pending || follow.RowKey(mounted, "old") != "new") return false;
+        HandleCommand("SESSION 12 0");
+        current = null;
+        return follow.Return == null && follow.RowKey(mounted, "old") == "old";
+    }
+
     static bool CheckHighlight() {
         var sample = Mark.Parse("MARK @sample 3 7");
         if (sample == null || sample.Start != 3 || sample.End != 7 || sample.Source != "@sample" ||
@@ -584,6 +695,7 @@ static partial class Reader {
         if (!follow.Detached) return false;
         HandleCommand("SESSION 8 0");
         if (follow.Detached || follow.Id != 8 || mark != null) return false;
+        if (!CheckWorkspaceReturn()) return false;
         var lines = VisibleLines(new[] { new Rect(-10, 2, 40, 20), new Rect(30, 2, 50, 20),
             new Rect(10, 47, 1, 1), new Rect(20, 0, 80, 1),
             new Rect(10, 30, 140, 18), new Rect(0, 80, 100, 18) }, new Rect(0, 0, 120, 48));
