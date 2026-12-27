@@ -21,6 +21,7 @@ try {
   ], options)
   execFileSync(join(root, 'CheckChat.exe'), [], options)
   execFileSync(join(root, 'CheckChat.exe'), ['--long'], options)
+  execFileSync(join(root, 'CheckChat.exe'), ['--follow'], options)
 } finally {
   await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 })
 }

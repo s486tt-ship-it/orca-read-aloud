@@ -12,4 +12,8 @@
 - 聊天框选验收用 node native/check-chat.mjs。它在屏幕外创建 WebView2 样例对话，只检查样例的 UI Automation 范围和高亮窗口。测试依赖默认从 PowerToys 目录读取，也可用 READALOUD_WEBVIEW2 指向含 Microsoft.Web.WebView2.Core.dll 和 x64 WebView2Loader.dll 的目录。
 - 用 orca plugin shot . --scenario playing --width 320 --theme dark 检查独立面板。只用样例数据，桌面截图需用户同意。
 
-记录实际验收范围。修改后更新三份文档并检查 git diff --check。仅在获授权且验证通过后本地提交。
+跟随状态按一次朗读管理，换句、暂停继续、临时清框和助手重连不能恢复自动滚动。所有原生定位写操作都要经过 FollowSession.TryScroll，保留可见文字的高亮。回归时分别核对输入范围、视口位置、音频进度及显式返回后的下一段。屏幕外样例模拟输入，不能作为真实 Orca 前台操作的证明。
+
+修改运行中的开发版前用 `(orca plugin dev request . speech.get --json | ConvertFrom-Json).result.result | Select-Object playing,fetching,queued,suspended` 检查前后台是否空闲，避免热重载打断朗读或输出正文。默认缓存检查失败时保留原缓存，仅在测试进程给 LOCALAPPDATA 指定项目 .orca 下的独立空目录复验，分别记录两次结果。
+
+开工同时查看 PROGRESS.md，若有 HANDOFF.md 也要先读。记录实际验收范围。修改后更新 PROGRESS.md、大纲、记录、CHANGELOG 并检查 git diff --check。仅在获授权且验证通过后本地提交。

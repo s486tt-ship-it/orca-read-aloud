@@ -126,3 +126,33 @@ test('keeps the native selection anchor separate from the reply id', () => {
   assert.deepEqual(replies, [['reply-7', '选中的句子', false, '@selection-1']])
   monitor.close()
 })
+
+test('a reconnect restores manual browsing before replaying the current highlight', async () => {
+  const children = [], sent = []
+  let connected, timer
+  const ready = new Promise((resolve, reject) => {
+    connected = resolve
+    timer = setTimeout(() => reject(new Error('Missing replayed highlight')), 5000)
+  })
+  const start = () => {
+    const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), kill() {} })
+    children.push(child)
+    child.stdin.on('data', chunk => {
+      const command = chunk.toString().trim()
+      sent.push(command)
+      if (children.length === 2 && command.startsWith('MARK ')) connected()
+    })
+    return child
+  }
+  const monitor = watch(() => {}, () => {}, () => {}, true, undefined, start)
+  try {
+    monitor.highlight('row', { start: 1, end: 4 }, '', '', {})
+    children[0].stdout.write('DETACHED 1\n')
+    children[0].emit('close')
+    await ready
+    assert.deepEqual(sent.slice(-2), ['SESSION 1 1', 'MARK row 1 4'])
+  } finally {
+    clearTimeout(timer)
+    monitor.close()
+  }
+})

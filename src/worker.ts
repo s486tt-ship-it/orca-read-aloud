@@ -25,7 +25,7 @@ type Monitor = {
   latest(): Promise<string | null>
   latestKey?(): string | undefined
   playing(id?: string): void
-  highlight?(source?: string, range?: Playback['range'], color?: string, original?: string): void
+  highlight?(source?: string, range?: Playback['range'], color?: string, original?: string, session?: object): void
   reveal?(): void
   setAuto(enabled: boolean): void
   setSelection?(value: boolean): void
@@ -119,7 +119,7 @@ export function register(
   }
   function syncHighlight() {
     const job = config.tracking ? focus.job : undefined
-    monitor?.highlight?.(job?.source, job?.playback?.range, config.trackingColor, job?.original)
+    monitor?.highlight?.(job?.source, job?.playback?.range, config.trackingColor, job?.original, focus.job)
   }
   function report(message: string) {
     monitor?.playing(focus.job?.id)

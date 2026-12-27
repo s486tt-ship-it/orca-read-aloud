@@ -22,6 +22,7 @@ static partial class Reader {
         public string Chat;
         public TextPatternRange Range;
         string rowKey, rowDigest, selectionDigest;
+        public string RowKey { get { return rowKey; } }
         int offset, length;
 
         // Chromium can invalidate a cloned range when it replaces a paragraph.
@@ -228,11 +229,6 @@ static partial class Reader {
         return (double)prefix.GetText(-1).Length / Math.Max(1, run.GetText(-1).Length);
     }
 
-    static bool StillTracking(Snapshot s, Mark target) {
-        var latest = current;
-        return target == mark && latest != null && latest.Chat == s.Chat && latest.Clip == s.Clip;
-    }
-
     // Chromium can ignore ScrollIntoView on a text range. For a run taller
     // than the pane, scrolling its enclosing element would center the entire
     // paragraph. Estimate the line within that run only to move the viewport.
@@ -255,9 +251,8 @@ static partial class Reader {
         }
         double delta = box.Top + box.Height * fraction - (s.Clip.Top + s.Clip.Height / 2);
         double travel = s.Clip.Height * (100 - view) / view;
-        if (!StillTracking(s, target)) return false;
-        scroll.SetScrollPercent(ScrollPattern.NoScroll, Math.Max(0, Math.Min(100, position + 100 * delta / travel)));
-        return true;
+        return follow.TryScroll(s, target, () => scroll.SetScrollPercent(ScrollPattern.NoScroll,
+            Math.Max(0, Math.Min(100, position + 100 * delta / travel))));
     }
 
     static void Reveal(TextPatternRange range, Snapshot s, Mark target, bool retry) {
@@ -267,12 +262,11 @@ static partial class Reader {
         var run = first.GetEnclosingElement();
         var box = run == null ? Rect.Empty : run.Current.BoundingRectangle;
         if (run != null && (retry || box.Height > s.Clip.Height) && ScrollToRun(s, run, box, first, target)) return;
-        if (!StillTracking(s, target)) return;
         object item;
         if (run != null && run.TryGetCurrentPattern(ScrollItemPattern.Pattern, out item)) {
-            ((ScrollItemPattern)item).ScrollIntoView();
+            follow.TryScroll(s, target, ((ScrollItemPattern)item).ScrollIntoView);
         } else {
-            range.ScrollIntoView(true);
+            follow.TryScroll(s, target, () => range.ScrollIntoView(true));
         }
     }
 
@@ -321,9 +315,8 @@ static partial class Reader {
         void RestorePosition(Snapshot s) {
             if (!target.Explicit || seen || restored || lastVisiblePosition < 0 || chat != s.Chat) return;
             var scroll = ChatScroll(s);
-            if (scroll == null || !StillTracking(s, target)) return;
-            restored = true;
-            scroll.SetScrollPercent(ScrollPattern.NoScroll, lastVisiblePosition);
+            if (scroll != null)
+                restored = follow.TryScroll(s, target, () => scroll.SetScrollPercent(ScrollPattern.NoScroll, lastVisiblePosition));
         }
 
         // Virtualized replies can be recreated under a new runtime ID. Only
@@ -387,6 +380,7 @@ static partial class Reader {
                 return null;
             }
             try {
+                follow.Observe(s, target);
                 // Large conversations can take much longer than one scan
                 // interval. Don't keep using a range until that scan finishes.
                 if (snapshot != s || Stopwatch.GetTimestamp() - resolved >= Stopwatch.Frequency / 4) {
@@ -404,9 +398,10 @@ static partial class Reader {
                 // A virtual list can restore its previous scroll offset after
                 // UIA reports success. Retry only until the first stable,
                 // visible frame. Once seen, manual scrolling always wins.
-                if (!seen && scrollAttempts < 3 &&
+                if (!seen && !follow.Detached && scrollAttempts < 3 &&
                     (lines.Length == 0 || (target.Explicit && scrollAttempts == 0))) {
                     if (scrollAttempts > 0 && Stopwatch.GetTimestamp() - lastScroll < Stopwatch.Frequency / 5) return null;
+                    if (!follow.CanScroll(s, target)) return null;
                     ++scrollAttempts;
                     lastScroll = Stopwatch.GetTimestamp();
                     Reveal(ranges[0], s, target, scrollAttempts > 1);
@@ -439,8 +434,7 @@ static partial class Reader {
         string lastState = "idle";
         while (running) {
             var target = mark;
-            var active = GetForegroundWindow();
-            var s = target != null && (active == host || Ours(active)) && !IsIconic(host) ? current : null;
+            var s = target != null && chatActive() ? current : null;
             var frame = tracker.Sample(s, target);
             highlight = frame;
             // Status changes only. Do not log speech text or its fingerprint.
@@ -582,6 +576,14 @@ static partial class Reader {
         HandleCommand("MARK -");
         HandleCommand("REVEAL");
         if (mark != null) return false;
+        HandleCommand("SESSION 7 1");
+        HandleCommand("MARK key 0 1");
+        HandleCommand("MARK key 1 2");
+        if (!follow.Detached || follow.Id != 7 || mark == null) return false;
+        HandleCommand("SESSION 7 0");
+        if (!follow.Detached) return false;
+        HandleCommand("SESSION 8 0");
+        if (follow.Detached || follow.Id != 8 || mark != null) return false;
         var lines = VisibleLines(new[] { new Rect(-10, 2, 40, 20), new Rect(30, 2, 50, 20),
             new Rect(10, 47, 1, 1), new Rect(20, 0, 80, 1),
             new Rect(10, 30, 140, 18), new Rect(0, 80, 100, 18) }, new Rect(0, 0, 120, 48));

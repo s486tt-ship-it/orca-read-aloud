@@ -59,7 +59,7 @@ sealed class ChatFixture : Form {
                     web.NavigationCompleted += (sender, e) => loaded.TrySetResult(e.IsSuccess);
                     web.NavigateToString(Html);
                     if (!await loaded.Task) throw new Exception("Fixture navigation failed");
-                    await Reader.CheckChat(window.Handle, web, args.Contains("--long"));
+                    await Reader.CheckChat(window.Handle, web, args);
                     result = 0;
                 } catch (Exception error) {
                     Console.Error.WriteLine(error);
@@ -232,11 +232,114 @@ static partial class Reader {
         }
         Console.WriteLine("PASS  explicit return to an unmounted reply with an empty or reused slot");
     }
-    public static async Task CheckChat(IntPtr window, CoreWebView2 web, bool longReply) {
+    static async Task Gesture(CoreWebView2 web, string destination) {
+        // Simulate the input signal, not the viewport. Observe the real UIA
+        // scroll percentage before and after the WebView moves its contents.
+        scrollInput = (s, moved) => true;
+        await Sample();
+        await web.ExecuteScriptAsync("chat.scrollTop=" + destination);
+        await Task.Delay(85);
+        await Sample();
+        scrollInput = (s, moved) => false;
+    }
+    static async Task HoldPosition(CoreWebView2 web, string step) {
+        string position = await web.ExecuteScriptAsync("chat.scrollTop");
+        for (int i = 0; i < 8; i++) {
+            await Sample();
+            await Task.Delay(85);
+            Require(await web.ExecuteScriptAsync("chat.scrollTop") == position, "Viewport moved during " + step);
+        }
+        Require(follow.Detached, "Did not detach during " + step);
+        Console.WriteLine("PASS  {0} scrollTop={1} cue={2}", step, position, mark.Start);
+    }
+    static async Task CheckFollow(CoreWebView2 web) {
+        current = await Task.Run(() => Scan(host));
+        var input = new ChatInput();
+        var clip = current.Clip;
+        var point = new POINT { X = (int)clip.Right - 80, Y = (int)clip.Top + 60 };
+        Require(!input.Intent(clip, 1, point, false, true, true, false, () => false), "Initial sample");
+        Require(input.Intent(clip, 2, point, false, true, true, false, () => false), "Wheel or touchpad");
+        Require(!input.Intent(clip, 2, point, false, true, true, true, () => false), "Stale input");
+        Require(!input.Intent(clip, 3, point, false, false, true, true, () => true), "Inactive host");
+        Require(!input.Intent(clip, 4, point, false, true, false, true, () => false), "Other pane");
+        Require(input.Intent(clip, 5, point, false, true, false, true, () => true), "Focused navigation");
+        point.X = (int)clip.Right - 5;
+        Require(input.Intent(clip, 6, point, true, true, true, false, () => false), "Scrollbar press");
+        point.X += 40;
+        Require(input.Intent(clip, 7, point, true, true, false, true, () => false), "Drag outside");
+        Require(!input.Intent(clip, 8, point, false, true, false, false, () => false), "Drag release");
+        Console.WriteLine("PASS  simulated wheel, touchpad, focused key, scrollbar drag and unrelated input");
+        var row = current.Latest;
+        replyText = await Task.Run(() => row.Read());
+        int top = replyText.IndexOf("选区末句。", StringComparison.Ordinal);
+        int end = replyText.IndexOf("新的位置。", StringComparison.Ordinal);
+        int middle = replyText.IndexOf("末尾段落。", StringComparison.Ordinal);
+        const string color = "#348BFF";
+        HandleCommand("SESSION 1 0");
+        await CheckBounds(web, await CheckRange(row.Key, end, 5, color), "next");
+        await Gesture(web, "chat.scrollTop-3");
+        await Task.Delay(380);
+        await Sample();
+        Require(!follow.Detached, "Detached on jitter");
+        chatActive = () => false;
+        Require(!follow.CanScroll(current, mark), "Scrolled in an inactive window");
+        chatActive = () => true;
+        var another = await Task.Run(() => Scan(host));
+        another.Chat = "unrelated";
+        Require(!follow.CanScroll(another, mark), "Scrolled in another chat");
+        await Gesture(web, "(gallery.style.paddingTop='120px',chat.scrollTop-100)");
+        Require(!follow.Detached, "Detached on layout change");
+        await Task.Delay(380);
+        await Sample();
+        await Gesture(web, "0");
+        var old = mark;
+        SetRange(row.Key, middle, 5, color);
+        Require(!follow.CanScroll(current, old), "A queued old range can scroll");
+        await HoldPosition(web, "up / paragraph");
+        await web.ExecuteScriptAsync("chat.scrollTop=0");
+        await CheckBounds(web, await CheckRange(row.Key, top, 5, color), "selectedEnd");
+        HandleCommand("MARK -");
+        await Sample();
+        SetRange(row.Key, end, 5, "#20B779");
+        await HoldPosition(web, "nearby / clear / recolor");
+        HandleCommand("REVEAL");
+        await CheckBounds(web, await CheckCurrent(), "next");
+        Console.WriteLine("PASS  return scrollTop={0} cue={1}", await web.ExecuteScriptAsync("chat.scrollTop"), mark.Start);
+        await CheckBounds(web, await CheckRange(row.Key, top, 5, color), "selectedEnd");
+        Console.WriteLine("PASS  continued following scrollTop={0} cue={1}", await web.ExecuteScriptAsync("chat.scrollTop"), mark.Start);
+        await Gesture(web, "chat.scrollHeight");
+        SetRange(row.Key, middle, 5, color);
+        await HoldPosition(web, "down again");
+        HandleCommand("SESSION 2 0");
+        SetRange(row.Key, top, 5, color);
+        await Sample();
+        await Task.Delay(160);
+        Require(await web.ExecuteScriptAsync("chat.scrollTop < 300") == "true", "Replaying the same row did not follow");
+        await Gesture(web, "chat.scrollHeight");
+        await HoldPosition(web, "before first stable frame / pending retry");
+        HandleCommand("REVEAL");
+        await CheckBounds(web, await CheckCurrent(), "selectedEnd");
+        await web.ExecuteScriptAsync("window.getSelection().selectAllChildren(document.getElementById('selection'))");
+        current = await Task.Run(() => Scan(host));
+        string selectionText = await Task.Run(() => { string id; return ReadSelection(out id); });
+        HandleCommand("SESSION 3 0");
+        await CheckRange(selected.Key, 0, 5, color, selectionText);
+        await Gesture(web, "chat.scrollHeight");
+        await web.ExecuteScriptAsync("const p=document.getElementById('selection');p.replaceWith(p.cloneNode(true));window.getSelection().removeAllRanges()");
+        SetRange(selected.Key, 5, 5, color, selectionText);
+        await HoldPosition(web, "Ctrl selection remount");
+        HandleCommand("REVEAL");
+        await CheckBounds(web, await CheckCurrent(), "selectedEnd");
+        HandleCommand("MARK -");
+    }
+    public static async Task CheckChat(IntPtr window, CoreWebView2 web, string[] args) {
         host = window;
+        chatActive = () => true;
+        scrollInput = (snap, changed) => false;
         HandleCommand("FILL 0");
-        if (longReply) {
-            await CheckLongReply(web);
+        if (args.Contains("--long") || args.Contains("--follow")) {
+            if (args.Contains("--long")) await CheckLongReply(web);
+            else await CheckFollow(web);
             overlay.Dispose();
             return;
         }

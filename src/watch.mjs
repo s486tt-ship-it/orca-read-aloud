@@ -67,6 +67,13 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
   let child, retry, closed = false, lastChat, failures = 0
   let pendingLatest, sequence = 0, selection = true, playing = ''
   let mark = ''
+  // A job survives pauses, empty ranges, tracking settings and workspace switches.
+  // The same reply read again is a different job. Never retain its text here.
+  const sessions = new WeakMap()
+  let session, nextSession = 0
+  function sendSession() {
+    if (session) send('SESSION ' + session.id + ' ' + Number(session.detached))
+  }
   let origin
   let trackingFill = false
   let turn, requestedAuto, manualKey, latestKey
@@ -100,11 +107,14 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
     send('SELECT ' + Number(selection))
     send('PLAY ' + playing)
     send('FILL ' + Number(trackingFill))
+    sendSession()
     if (mark) send(mark)
     lines.on('line', line => {
       if (closed) return
       const [event, id, status, key] = line.split(' ')
-      if (event === 'SCAN') {
+      if (event === 'DETACHED' || event === 'FOLLOWING') {
+        if (session && session.id === id) session.detached = event === 'DETACHED'
+      } else if (event === 'SCAN') {
         failures = 0
         if (id === '-' || (lastChat && lastChat !== id)) {
           requestedAuto = manualKey = undefined
@@ -154,7 +164,14 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
   launch()
   return {
     playing(id) { playing = id || ''; send('PLAY ' + playing) },
-    highlight(source, range, color = '', original = '') {
+    highlight(source, range, color = '', original = '', job = undefined) {
+      if (job && !sessions.has(job)) sessions.set(job, { id: String(++nextSession), detached: false })
+      const active = job && sessions.get(job)
+      if (active !== session) {
+        session = active
+        sendSession()
+        if (active) mark = ''
+      }
       const tint = /^#[0-9a-f]{6}$/i.test(color) ? ' ' + color : ''
       let next = source && range ? 'MARK ' + source + ' ' + range.start + ' ' + range.end + tint : ''
       if (next && original) {
@@ -167,7 +184,10 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
       send(mark || 'MARK -')
     },
     reveal() {
-      if (!closed && mark) send('REVEAL')
+      if (!closed && mark) {
+        if (session) session.detached = false
+        send('REVEAL')
+      }
     },
     setTrackingFill(value) {
       if (trackingFill === value) return

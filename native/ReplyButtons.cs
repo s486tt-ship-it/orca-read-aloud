@@ -453,12 +453,24 @@ static partial class Reader {
     static void Send(string message) { Console.WriteLine(message); Console.Out.Flush(); }
     static void HandleCommand(string line) {
         if(line.StartsWith("PLAY ")) playing = line.Substring(5);
+        if(line.StartsWith("SESSION ")) {
+            var fields = line.Split(' ');
+            int id;
+            if (fields.Length == 3 && Int32.TryParse(fields[1], out id) && id > 0 &&
+                (fields[2] == "0" || fields[2] == "1")) {
+                mark = null;
+                follow = new FollowSession(id, fields[2] == "1" || (follow.Id == id && follow.Detached));
+                markChanged.Set();
+            }
+        }
         if(line.StartsWith("MARK ")) {
             mark = Mark.Parse(line);
             markChanged.Set();
         }
         if(line == "REVEAL" && mark != null) {
             mark = mark.Revisit();
+            follow = follow.Resume();
+            if (follow.Id > 0) Send("FOLLOWING " + follow.Id);
             markChanged.Set();
             Log("tracking reveal");
         }
