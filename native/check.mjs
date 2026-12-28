@@ -2,11 +2,12 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { nativeTools } from './tools.mjs'
 import { setTimeout as wait } from 'node:timers/promises'
-import { createAudio } from '../src/audio.mjs'
+import { createAudio, drainAudio, EMPTY_LOCAL_AUDIO } from '../src/audio.mjs'
 import { speakReply } from '../src/speech.mjs'
 
 const { helper, player } = nativeTools()
@@ -17,6 +18,7 @@ console.log('PASS  ReplyButtons localized toolbar and three stable scans')
 
 const result = execFileSync(player, ['--check-protocol'], { encoding: 'utf8', windowsHide: true, timeout: 5000 })
 assert.match(result, /^GAIN 300$/m)
+assert.ok(result.split(/\r?\n/).includes('EMPTY_LOCAL ' + EMPTY_LOCAL_AUDIO))
 const installed = Array.from(result.matchAll(/^VOICE ([\w-]+)/gm), match => match[1])
 console.log('PASS  300% PCM gain, clipping, mute and voice matching. Installed:', installed.join(', '))
 
@@ -54,6 +56,40 @@ async function checkLocalLanguages() {
   }
 }
 
+async function checkDrawingAndRating() {
+  const chinese = localLanguage === 'zh-CN'
+  const settings = { provider: 'local', offlineOnly: true, language: localLanguage, rate: 30, volume: 0 }
+  const first = chinese ? '先读开头。' : 'Begin.'
+  const last = chinese ? '后句确认播放结束。' : 'End of the example.'
+  const columns = chinese ? '左列       右列' : 'Left       Right'
+  const text = [first, '│', columns, '└────┬────┘↓', chinese ? '⭐️⭐︎' : '↓', last].join('\n')
+  const expected = [first, columns.replace(/ +/, ' '), ...(chinese ? ['两颗星'] : []), last]
+  const audio = createAudio(() => {})
+  try {
+    // 不同音色可能读出同一符号。没有采样也必须能在原进程继续。
+    const result = await audio.play('│', null, settings, 0, false)
+    assert.ok(result === 0 || result === EMPTY_LOCAL_AUDIO)
+    assert.equal(await audio.play(first, null, settings, 0, false), 0)
+    console.log('PASS  local connector result', result, 'and same-player reuse')
+  } finally { await audio.close() }
+
+  let state, done
+  const positions = new Set()
+  const session = speakReply(text, settings, () => {}, code => { done = code }, value => { state = value }, report =>
+    createAudio((time, length, cues) => {
+      if (length > 0 && state.preview === expected[state.index]) positions.add(state.index)
+      report(time, length, cues)
+    }))
+  try {
+    await until(() => done != null || state?.interruption, 20000, 'drawing and rating')
+    assert.equal(done, 0)
+    assert.equal(state.count, expected.length)
+    assert.equal(positions.size, expected.length)
+    assert.deepEqual(state.range, { start: text.indexOf(last), end: text.length })
+    console.log('PASS  local drawing, columns, final position and completion, rating tested:', chinese)
+  } finally { session() }
+}
+
 async function checkSentenceProgress(provider, language) {
   const [first, second, voice] = language === 'zh-CN'
     ? ['这是第一句。', '接下来朗读第二句。', 'zh-CN-XiaoxiaoNeural']
@@ -78,6 +114,17 @@ async function checkSentenceProgress(provider, language) {
 }
 
 async function exercise(provider, language = 'zh-CN') {
+  const generated = []
+  function track(report) {
+    const audio = createAudio(report)
+    const prepare = audio.prepare
+    audio.prepare = async (...args) => {
+      const file = await prepare(...args)
+      if (file) generated.push(file)
+      return file
+    }
+    return audio
+  }
   let current, completion
   const changes = []
   const english = language === 'en-US'
@@ -86,7 +133,7 @@ async function exercise(provider, language = 'zh-CN') {
   const voice = english ? 'en-US-JennyNeural' : 'zh-CN-XiaoxiaoNeural'
   const config = { provider, language, rate: 0, volume: 0, voice, mode: 'smart' }
   const session = speakReply(text, config, message => changes.push(message), code => { completion = code },
-    value => { current = value })
+    value => { current = value }, track)
   try {
     await until(() => current?.elapsed > 0 || completion != null, 30000, 'first audio')
     assert.equal(completion, undefined, 'unexpected playback exit ' + completion)
@@ -111,7 +158,7 @@ async function exercise(provider, language = 'zh-CN') {
     session()
   }
   let updates = 0
-  const stop = speakReply(text, config, () => {}, () => { updates++ }, value => { if (value.elapsed > 0) updates++ })
+  const stop = speakReply(text, config, () => {}, () => { updates++ }, value => { if (value.elapsed > 0) updates++ }, track)
   try {
     await until(() => updates > 0, 30000, 'cancel during playback')
   } finally {
@@ -120,6 +167,11 @@ async function exercise(provider, language = 'zh-CN') {
   const count = updates
   await wait(500)
   assert.equal(updates, count, 'late event after cancel')
+  await drainAudio()
+  if (provider === 'edge') assert.ok(generated.length >= 3)
+  for (const file of generated) {
+    assert.ok(!existsSync(file) && !existsSync(file.replace(/\.mp3$/, '.owner')), 'owned audio left behind')
+  }
   await until(async () => (await readdir(root)).length === 0, 5000, 'audio cleanup')
   console.log('PASS ', provider, 'stop and cleanup')
 }
@@ -161,6 +213,90 @@ async function checkOnlineRetry() {
   }
 }
 
+// Use real muted PCM for both sides of an injected online outage. No network.
+async function checkMissingVoiceRetry() {
+  const config = { provider: 'edge', language: localLanguage, rate: 0, volume: 0, mode: 'smart' }
+  const parts = (localLanguage === 'zh-CN' ? sample : englishSample).split('\n')
+  let current, completion, failed = false, restored = false, saved, resumed, missingCode
+  const played = []
+  const session = speakReply([parts[1], parts[0], parts[1]].join('\n'), config, () => {},
+    code => { completion = code }, state => { current = state }, position => {
+      const audio = createAudio((time, length, cues) => {
+        position(time, length, cues)
+        if (restored && !resumed) resumed = { time, length }
+        if (!failed && current.index === 1 && time >= 0.7) {
+          saved = { time, length }
+          failed = true
+          audio.close()
+        }
+      })
+      const play = audio.play
+      audio.prepare = async () => !failed || restored ? 'fixture' : null
+      audio.release = () => {}
+      audio.play = async (text, file, settings, offset, paused) => {
+        if (file) played.push(current.index)
+        const code = await play(text, null, file ? settings : { ...settings, language: 'zz-ZZ' }, offset, paused)
+        if (!file) missingCode = code
+        return code
+      }
+      return audio
+    })
+  try {
+    await until(() => current?.interruption || completion != null, 15000, 'missing voice after interruption')
+    assert.equal(missingCode, 12)
+    assert.equal(completion, undefined)
+    assert.equal(current.interruption, 'voice')
+    assert.equal(current.paused, true)
+    assert.equal(current.index, 1)
+    const elapsed = current.elapsed
+    session.control({ action: 'resume' })
+    await until(() => current.interruption, 5000, 'repeated missing voice')
+    assert.equal(current.elapsed, elapsed)
+    restored = true
+    session.control({ action: 'resume' })
+    await until(() => completion != null, 15000, 'resume after missing voice')
+    assert.equal(completion, 0)
+    assert.deepEqual(played, [0, 1, 1, 2])
+    const error = Math.abs(resumed.time - saved.time / saved.length * resumed.length)
+    assert.ok(error < 0.005)
+    console.log('PASS  simulated online outage, native 12, segment 2 last POS', saved.time,
+      's, resumed POS', resumed.time, 's, duration', resumed.length, 's, error', (error * 1000).toFixed(2), 'ms')
+  } finally { session() }
+}
+
+async function checkLongNavigation() {
+  const phrase = localLanguage === 'zh-CN' ? '定位样例。' : 'Test target. '
+  const text = [phrase, phrase + phrase, phrase].join('\n')
+  let current, done, positions = 0
+  const session = speakReply(text, { provider: 'local', language: localLanguage, rate: 0, volume: 0 },
+    () => {}, code => { done = code }, state => { current = state }, report =>
+      createAudio((...args) => { positions++; report(...args) }))
+  try {
+    await until(() => positions > 0, 5000, 'navigation startup')
+    session.control({ action: 'pause' })
+    const hit = session.find(phrase.trim(), 2)
+    assert.equal(hit.total, 4)
+    assert.equal(hit.segment, 2)
+    const initial = positions
+    session.jumpTo(hit.segment, hit.offset)
+    await until(() => positions > initial, 5000, 'paused keyword position')
+    const first = current.elapsed
+    await wait(450)
+    assert.equal(current.range.start, text.indexOf('\n') + 1 + phrase.length)
+    assert.equal(current.paused, true)
+    assert.equal(current.elapsed, first)
+    const previous = positions
+    session.jumpTo(3)
+    await until(() => positions > previous, 5000, 'paused paragraph position')
+    assert.equal(current.index, 2)
+    assert.equal(current.paused, true)
+    session.control({ action: 'resume' })
+    await until(() => done != null, 7000, 'last segment completion')
+    assert.equal(done, 0)
+    console.log('PASS  match 3/4, segment 2, paused position', first.toFixed(3), 's, jump to 3 and resume')
+  } finally { session() }
+}
+
 async function checkWorkspaceResume() {
   let progress, completion
   const config = { provider: 'local', language: localLanguage, rate: 0, volume: 0, mode: 'smart' }
@@ -196,9 +332,12 @@ async function checkWorkspaceResume() {
 
 try {
   await checkLocalLanguages()
+  await checkDrawingAndRating()
   await checkSentenceProgress('local', localLanguage)
   await exercise('local', localLanguage)
   await checkWorkspaceResume()
+  await checkMissingVoiceRetry()
+  await checkLongNavigation()
   if (process.argv.includes('--edge')) {
     await checkSentenceProgress('edge', 'zh-CN')
     await exercise('edge')

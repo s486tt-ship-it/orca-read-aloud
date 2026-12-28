@@ -315,3 +315,135 @@ test('a persistent player outage keeps the position available for Resume', async
   assert.ok(attempts[3].offset >= 0.39 && attempts[3].offset <= 0.41)
   session()
 })
+
+test('tree connectors and dividers never consume a segment, including the first and last lines', () => {
+  const shapes = ['│', '┌──────┴──────┐', '│      │', '└───────────┬───────────┘↓', '╰━━┳━━╯',
+    '↑ ↔ ↓', '➡️', '⬇︎', '⇩', '+-----+----+', '|   |', '|---|:---:|', '|-->', '/  \\', '=====', '———', '···',
+    '‼️', '！！…', '　', '\u200d\u200b\u2060\uFE0F', '\u0301', '\u2800', '---', '***', '+++++', '>>>>', '####']
+  for (const mode of ['smart', 'body', 'code', 'full']) {
+    const lines = shapes.join('\r\n')
+    assert.equal(segments(lines, 220, mode).length, 0, mode)
+    assert.deepEqual(segments(lines + '\n前句。\n' + lines + '\n后句。\n' + lines, 220, mode), ['前句。', '后句。'])
+  }
+  assert.deepEqual(segments('│甲│乙│\n├── 子项一\n└── 子项二\n+-- child\n|-- item'), ['甲 乙', '子项一', '子项二', 'child', 'item'])
+  assert.deepEqual(segments('👨‍👩‍👧‍👦\n👩🏽‍💻\n🏳️‍🌈\n🇨🇳\n💬\n输入→输出\nC++ / C#'), ['输入→输出', 'C++ / C#'])
+  assert.deepEqual(segments('─'.repeat(1000) + '\n↓'.repeat(661) + '\n后句。'), ['后句。'])
+  assert.deepEqual(segments('│\n  子项↓\n┃\n  next ⬇️\n价格↓\nA→B'), ['子项', 'next', '价格↓', 'A→B'])
+})
+
+test('Chinese ratings count adjacent filled stars, independent groups, variants and unfilled slots', () => {
+  const sample = '⭐，⭐️⭐︎，⭐⭐⭐，★★★★☆，⭐️★⭐⭐⭐，☆☆'
+  for (const mode of ['smart', 'body', 'code', 'full']) {
+    assert.equal(clean(sample, mode), '一颗星，两颗星，三颗星，四颗星，五颗星，两颗空星')
+    assert.equal(clean('⭐⭐ ☆☆', mode, 'zh-TW'), '兩顆星 兩顆空星')
+    for (const lang of ['en-US', 'ja-JP', 'fr-FR']) assert.equal(clean(sample, mode, lang), sample)
+  }
+  assert.equal(clean('**满分** ⭐⭐☆　☆⭐️☆'), '满分 两颗星　一颗星')
+  assert.equal(clean('⭐'.repeat(10)), '十颗星')
+  assert.equal(clean('⭐'.repeat(12)), '十二颗星')
+  assert.equal(clean('⭐️'.repeat(321)), '321颗星')
+  assert.deepEqual(segments('甲'.repeat(219) + '⭐️⭐️' + '乙'.repeat(217)), ['甲'.repeat(219), '两颗星' + '乙'.repeat(217)])
+  assert.deepEqual(segments('⭐'.repeat(4000) + '\n正文'), ['4000颗星', '正文'])
+  assert.equal(clean('|评价|⭐⭐☆|\n|---|---|\n|第二项|⭐|'), '评价，两颗星。\n \n第二项，一颗星。')
+  assert.deepEqual(segments('|评价|⭐⭐☆|\n|---|---|\n尾句。', 220, 'body'), ['尾句。'])
+})
+
+test('math, markup and multilingual symbols retain their roles', () => {
+  const ops = '2 * 3 = 6, x ** 2, x**2+y**2, a × b, x ✖ y, f ★ g, A → B, a ≤ b, 5%, $6, 7±1, C++, #8'
+  for (const mode of ['smart', 'body', 'code', 'full']) {
+    assert.equal(clean(ops, mode), ops)
+    assert.equal(clean('Get 5% → ¥20 ± $1', mode, 'en-US'), 'Get 5% → ¥20 ± $1')
+  }
+  for (const mode of ['code', 'full']) {
+    for (const op of ['++', '!=', '==', '=>', '&&', '**', '*', '∑']) assert.deepEqual(segments(op, 220, mode), [op])
+  }
+  assert.equal(clean('* **重点** 和 2 * 3'), '重点 和 2 * 3')
+  assert.deepEqual(segments('说明\n' + '```js\nx = a * b\n```' + '\n结果。'), ['说明', '结果。'])
+})
+
+test('only explicit empty local synthesis without words can advance, even after an online failure', async () => {
+  for (const [text, code, skip] of [['∑', 13, true], ['𠮷', 13, false], ['7', 13, false], ['∑', 2, false]]) {
+    let state, done, silentStart, restored = false
+    const attempts = []
+    const create = () => ({
+      prepare() { return null },
+      async play(value, file) {
+        attempts.push(value)
+        if (value === text) silentStart = state.elapsed
+        return value === text && !restored ? code : 0
+      },
+      release() {}, close() {}
+    })
+    const session = speakReply('甲\n' + text + '\n乙', edge, () => {}, c => { done = c }, p => { state = p }, create)
+    await flush()
+    if (skip) {
+      assert.deepEqual(attempts, ['甲', text, '乙'])
+      assert.equal(state.elapsed, silentStart)
+    } else {
+      assert.equal(done, undefined)
+      assert.equal(state.interruption, 'player')
+      assert.equal(state.paused, true)
+      assert.equal(state.index, 1)
+      assert.equal(attempts.length, 4)
+      restored = true
+      session.control({ action: 'resume' })
+      await flush()
+      assert.deepEqual(attempts.slice(-2), [text, '乙'])
+    }
+    assert.equal(done, 0)
+    session()
+  }
+})
+
+test('a paused language switch re-renders ratings at the same source location, including a search suffix', async () => {
+  const text = '开场。\n│\n评级：⭐️⭐️。尾声。\n收尾。'
+  const config = { ...edge, provider: 'local', language: 'zh-CN' }
+  let latest
+  const create = () => ({
+    play() { return new Promise(() => {}) }, pause() {}, close() {}
+  })
+  const session = speakReply(text, config, () => {}, () => {}, p => { latest = p }, create)
+  await flush()
+  session.control({ action: 'pause' })
+  const hit = session.find('两颗星')
+  session.jumpTo(hit.segment, hit.offset)
+  assert.equal(latest.range.start, text.indexOf('⭐'))
+  for (const [language, rating] of [['en-US', '⭐️⭐️'], ['zh-TW', '兩顆星'], ['zh-CN', '两颗星']]) {
+    session.configure({ ...config, language })
+    assert.equal(latest.paused, true)
+    assert.equal(latest.index, 1)
+    assert.equal(latest.preview, rating + '。尾声。')
+    assert.equal(latest.range.start, text.indexOf('⭐'))
+    assert.equal(latest.range.end, text.indexOf('\n收尾'))
+  }
+  session()
+})
+
+test('table cell and following text use original UTF-16 locations after star expansion and cleanup', async () => {
+  const text = '┌───┐\n| 评级 | ⭐⭐ | 𠮷末项 |\n|---|---|---|\n后句。'
+  let state
+  const create = () => ({ play: () => new Promise(() => {}), close() {} })
+  const session = speakReply(text, { ...edge, provider: 'local' }, () => {}, () => {}, p => { state = p }, create)
+  await flush()
+  for (const [query, source] of [['两颗星', '⭐⭐'], ['𠮷', '𠮷'], ['后句', '后句']]) {
+    const hit = session.find(query)
+    session.jumpTo(hit.segment, hit.offset)
+    assert.equal(state.range.start, text.indexOf(source))
+  }
+  session()
+})
+
+test('an all-silent job finishes as empty and a late empty result cannot advance after Stop', async () => {
+  let complete, result
+  const create = () => ({
+    play() { return new Promise(resolve => { complete = resolve }) }, release() {}, close() {}
+  })
+  for (const stop of [true, false]) {
+    const session = speakReply('∑', { ...edge, provider: 'local' }, () => {}, code => { result = code }, undefined, create)
+    await flush()
+    if (stop) session()
+    complete(13)
+    await flush()
+    assert.equal(result, stop ? undefined : 10)
+  }
+})

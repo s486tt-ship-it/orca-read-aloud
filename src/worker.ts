@@ -3,14 +3,22 @@ import { readClipboard } from './clipboard.mjs'
 import { interfaceLanguages, resolveLanguage, speechOptions } from './languages'
 import { developmentSync } from './manifest.mjs'
 import { translator } from './messages'
-import { initial, type Source, type State, type Control, type Playback } from './protocol'
+import { initial, type Source, type State, type Control, type Playback, type Match } from './protocol'
 import {
   normalize, readConfig, readVoices, rememberVoice, safeConfig, voiceStorageKey, type Config, type VoicePreferences
 } from './settings'
 import { speakReply } from './speech.mjs'
 import { watch } from './watch.mjs'
+import { drainAudio } from './audio.mjs'
+import { startMaintenance, stopMaintenance } from '../native/tools.mjs'
 
-type Session = (() => void) & { park?(): void; control?(input: Control): void; configure?(next: Config): void }
+type Session = (() => void) & {
+  park?(): void
+  control?(input: Control): void
+  configure?(next: Config): void
+  find?(query: string, hit: number): Match | null
+  jumpTo?(segment: number, offset?: number): void
+}
 type Preferences = {
   voices?: VoicePreferences | null
   sync?: (locale: string) => void
@@ -25,8 +33,11 @@ type Monitor = {
   latest(): Promise<string | null>
   latestKey?(): string | undefined
   playing(id?: string): void
-  highlight?(source?: string, range?: Playback['range'], color?: string, original?: string, session?: object): void
+  highlight?(source?: string, range?: Playback['range'], color?: string, original?: string, session?: object, anchor?: string): void
+  release?(job: object): void
   reveal?(): void
+  location?(): State['location']
+  onLocation?(notify: () => void): void
   setAuto(enabled: boolean): void
   setSelection?(value: boolean): void
   setTrackingFill?(value: boolean): void
@@ -57,7 +68,8 @@ export function register(
   preferences: Preferences = {}
 ) {
   type Entry = { id: string; text: string }
-  type Job = { cancel: Session; id?: string; source?: string; original?: string; auto: boolean; manualPause: boolean; playback: Playback | null }
+  let nextJob = 0
+  type Job = { number: number; cancel: Session; id?: string; source?: string; original?: string; auto: boolean; manualPause: boolean; playback: Playback | null }
   type Reader = { job?: Job; queue: Entry[] }
   let voices = { ...preferences.voices }
   if (start !== safeConfig) rememberVoice(voices, start.voice)
@@ -81,7 +93,7 @@ export function register(
   let state: State = {
     ...initial, config, resumeVolume: start.volume || 100, settingsError: start === safeConfig,
     voiceStorageError: preferences.voices === null,
-    syncSettings: preferences.sync ? !!preferences.syncEnabled : undefined
+    ...(preferences.sync ? { syncSettings: !!preferences.syncEnabled } : {})
   }
 
   // Keep the last explicit host setting intact when another locale becomes active.
@@ -98,11 +110,16 @@ export function register(
     if (disposed) return state
     state = {
       ...state, ...patch, config, orcaLocale, playing: !!focus.job, playback: focus.job?.playback ?? null,
+      location: monitor?.location?.(),
       canLocate: !!(config.tracking && focus.job?.source && focus.job.playback?.range && monitor?.reveal),
       queued: focus.queue.length, suspended: background.size, revision: state.revision + 1,
       resumeVolume: config.volume || state.resumeVolume,
       offlinePending: pendingLocks > 0 || checkingProvider, offlineError
     }
+    // Orca IPC rejects even optional keys if their value is undefined.
+    if (state.location === undefined) delete state.location
+    if (focus.job) state.jobId = focus.job.number
+    else delete state.jobId
     orca.panels.post('speech.changed', state)
     if (preferences.sync && state.syncSettings && orcaLocale !== syncedLocale) scheduleSync(preferences.sync)
     return state
@@ -119,7 +136,8 @@ export function register(
   }
   function syncHighlight() {
     const job = config.tracking ? focus.job : undefined
-    monitor?.highlight?.(job?.source, job?.playback?.range, config.trackingColor, job?.original, focus.job)
+    monitor?.highlight?.(job?.source, job?.playback?.range, config.trackingColor, job?.original, focus.job,
+      focus.job?.source?.startsWith('@') ? focus.job.source : undefined)
   }
   function report(message: string) {
     monitor?.playing(focus.job?.id)
@@ -131,6 +149,7 @@ export function register(
     const job = reader.job
     reader.job = undefined
     reader.queue.length = 0
+    if (job) monitor?.release?.(job)
     job?.cancel()
   }
   function clearQueue() {
@@ -159,7 +178,7 @@ export function register(
     // Preserve the paused session but release its devices if another workspace actually plays.
     parkOthers()
     const owner = focus
-    const job: Job = { cancel: () => {}, id, source, original: source ? text : undefined, auto, manualPause: false, playback: null }
+    const job: Job = { number: ++nextJob, cancel: () => {}, id, source, original: source ? text : undefined, auto, manualPause: false, playback: null }
     owner.job = job
     report(auto ? '自动朗读中' : '正在朗读')
     job.cancel = speak(text, playbackConfig(),
@@ -168,6 +187,7 @@ export function register(
       },
       code => {
         if (owner.job !== job || disposed) return
+        monitor?.release?.(job)
         owner.job = undefined
         if (code !== 0 && code !== 10) owner.queue.length = 0
         if (focus === owner) advance(code)
@@ -197,7 +217,7 @@ export function register(
         update({})
         return
       }
-      if (job && !(config.arrival === 'replace' && job.auto && !job.manualPause)) return
+      if (job && !(config.arrival === 'replace' && job.auto && !job.manualPause && !job.playback?.interruption)) return
     }
     if (job || state.fetching) stop()
     begin(text, id, auto, source)
@@ -227,11 +247,12 @@ export function register(
     }
     const job = focus.job
     if (job) {
-      if (!job.manualPause) {
+      if (!job.manualPause && !job.playback?.interruption) {
         parkOthers()
         job.cancel.control?.({ action: 'resume' })
       }
-      report(job.manualPause ? '已返回项目，朗读保持暂停' : '已恢复朗读')
+      report(job.playback?.interruption === 'voice' ? results[12] : job.playback?.interruption ? '播放中断，请点继续'
+        : job.manualPause ? '已返回项目，朗读保持暂停' : '已恢复朗读')
     } else if (focus.queue.length) advance(0)
     else report(background.size ? '切换项目，朗读已暂停' : '准备就绪')
   }
@@ -292,8 +313,22 @@ export function register(
     clearTimeout(syncTimer)
     return update({ syncSettings: enabled, syncError: false })
   }))
+  orca.panels.handle('speech.find', ({ jobId, query, hit }) => {
+    const job = focus.job
+    return job && job.number === jobId ? job.cancel.find?.(query, hit) ?? null : null
+  })
+  orca.panels.handle('speech.jump', ({ jobId, segment, offset }) => {
+    const job = focus.job
+    if (job && job.number === jobId) job.cancel.jumpTo?.(segment, offset)
+    return state
+  })
   orca.panels.handle('speech.stop', stop)
-  orca.panels.handle('speech.control', (input: Control) => {
+  orca.commands.register('pauseResume', () => {
+    const job = focus.job
+    if (job) control({ action: job.playback?.paused || job.manualPause ? 'resume' : 'pause' })
+  })
+  orca.panels.handle('speech.control', control)
+  function control(input: Control) {
     if (input.action === 'reveal') {
       if (state.canLocate) monitor?.reveal?.()
       return state
@@ -312,6 +347,7 @@ export function register(
       if (!job || !focus.queue.length) return state
       // Detach first. A cancelled player's final callback must not dequeue again.
       focus.job = undefined
+      monitor?.release?.(job)
       job.cancel()
       return advance(0)
     }
@@ -319,7 +355,7 @@ export function register(
     if (job && (input.action === 'pause' || input.action === 'resume')) job.manualPause = input.action === 'pause'
     job?.cancel.control?.(input)
     return state
-  })
+  }
   orca.panels.handle('speech.clipboard', async () => ({ text: await clipboard() }))
   orca.panels.handle('speech.start', (input: Source) => {
     if (input?.source !== 'text') return readLatest()
@@ -457,6 +493,7 @@ export function register(
       if (!focus.job && !state.fetching) report(message)
       void orca.log('朗读提示：' + message)
     }, undefined, chatChange)
+    monitor.onLocation?.(() => update({}))
     monitor.setSelection?.(config.selection)
     monitor.setTrackingFill?.(config.trackingFill)
     if (config.uiLanguage !== 'auto') bar(state.message, !!focus.job)
@@ -469,10 +506,10 @@ export function register(
     workspaceChange.dispose()
     workspaceRemoved.dispose()
     settingsChange.dispose()
-    monitor?.close()
     discard(focus)
     for (const reader of background.values()) discard(reader)
     background.clear()
+    monitor?.close()
   }
 }
 
@@ -483,9 +520,12 @@ export default async function activate(orca: OrcaWorkerApi) {
     sync && orca.storage.get('syncSettings').catch(() => false)
   ])
   cleanup = register(orca, speakReply, watch, config, readClipboard, { voices, sync, syncEnabled: syncEnabled === true })
+  startMaintenance((message: string) => { void orca.log(message) })
 }
 
-export function deactivate() {
+export async function deactivate() {
   cleanup?.()
   cleanup = undefined
+  await drainAudio()
+  stopMaintenance()
 }

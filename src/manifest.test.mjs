@@ -30,7 +30,10 @@ test('all 11 settings translations are reversible and preserve commands, permiss
     const t = translator('auto', value)
     assert.equal(result.name, t('朗读'))
     assert.deepEqual(result.capabilities, manifest.capabilities)
-    assert.deepEqual(result.contributes.keybindings, [{ command: 'toggle', key: 'Mod+Alt+R' }])
+    assert.deepEqual(result.contributes.keybindings, [
+      { command: 'toggle', key: 'Mod+Alt+R' }, { command: 'pauseResume', key: 'Mod+Alt+P' }
+    ])
+    assert.deepEqual(result.contributes.commands[1], { id: 'pauseResume', title: t('暂停 / 继续朗读') })
     assert.equal(result.contributes.commands[0].title, t('朗读上一条回复') + ' / ' + t('停止'))
     for (const setting of result.contributes.settings) {
       const original = chinese.contributes.settings.find(item => item.key === setting.key)

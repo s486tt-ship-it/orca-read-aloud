@@ -1,6 +1,7 @@
-"""One Edge process per reading. Only audio goes to the per-reading temp directory."""
+"""One Edge process per reading. Write only to the worker's reserved file."""
 import asyncio
 import json
+import os
 import sys
 
 import edge_tts
@@ -9,7 +10,12 @@ import edge_tts
 async def synthesize(voice, job):
     text = job['text']
     cursor = 0
-    with open(job['path'], 'wb') as audio:
+    # A delayed interpreter (including one launched by py) must never
+    # recreate a file after cancellation, or truncate a replacement.
+    with open(job['path'], 'r+b') as audio:
+        info = os.fstat(audio.fileno())
+        if str(info.st_ino) != job['key'].split('-')[0] or info.st_nlink != 1 or info.st_size:
+            raise IOError()
         async for chunk in voice.stream():
             if chunk['type'] == 'audio':
                 audio.write(chunk['data'])

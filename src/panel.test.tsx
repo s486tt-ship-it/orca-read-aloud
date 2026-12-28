@@ -480,6 +480,11 @@ test('return to reading position is available directly during chat playback and 
   await view.press(button)
   assert.ok(view.find({ text: '继续' }))
   assert.deepEqual(actions, ['reveal', 'reveal'])
+  for (const [location, text] of [['manual', '手动浏览'], ['locating', '定位中…'], ['located', '已回到原文'], ['missing', '找不到原文']] as const) {
+    await view.post('speech.changed', { ...current, location })
+    assert.ok(view.find({ text }))
+    assert.ok(view.find(button))
+  }
   await view.post('speech.changed', { ...current, canLocate: false })
   assert.equal(view.find(button), null)
   await view.post('speech.changed', { ...current, config: { ...defaults, tracking: false } })
@@ -617,5 +622,46 @@ test('the panel follows Orca and filters voices and preview text when the readin
   assert.equal(view.valueOf({ label: 'Edge 语音' }), 'en-GB-HollieNeural')
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})
+
+test('search picks a repeated hit and validates number, empty and missing queries before jumping', async () => {
+  const current = { ...initial, playing: true, jobId: 7, playback: {
+    index: 0, count: 3, elapsed: 1, duration: 9, paused: true, preview: '测试', engine: defaults.provider } }
+  const jumps: unknown[] = []
+  const host = mockHost({ requests: {
+    'speech.get': () => current,
+    'speech.find': ({ query, hit }) => query === '目标'
+      ? { hit, total: 2, segment: 2, offset: hit * 3, preview: hit ? '后【目标】' : '前【目标】' } : null,
+    'speech.jump': input => { jumps.push(input); return current }
+  } })
+  const view = await mount(panel, { host, locale: 'zh-CN' })
+  const word = { label: '关键词' }, number = { label: '段号' }
+  assert.equal(view.find(word), null)
+  await view.press({ label: '更多播放控制' })
+  await view.press({ text: '查找' })
+  assert.ok(view.find({ text: '请输入关键词' }))
+  await view.type(word, '没有', { submit: true })
+  assert.ok(view.find({ text: '未找到匹配' }))
+  for (const value of ['', '0', '4', '2.1', '-1', '1e0']) {
+    await view.type(number, value, { replace: true, submit: true })
+    assert.ok(view.find({ text: /请输入段号.*1–3/ }))
+  }
+  assert.deepEqual(jumps, [])
+  await view.type(word, '目标', { replace: true, submit: true })
+  assert.equal(view.find({ text: '上一处' })?.disabled, true)
+  await view.press({ text: '下一处' })
+  assert.ok(view.find({ text: '后【目标】' }))
+  await view.press({ text: '跳到这里' })
+  await view.press({ text: '上一处' })
+  assert.ok(view.find({ text: '前【目标】' }))
+  await view.type(number, '3', { replace: true })
+  await view.press({ text: '跳转' })
+  assert.deepEqual(jumps, [{ jobId: 7, segment: 2, offset: 3 }, { jobId: 7, segment: 3, offset: 0 }])
+  assert.ok(view.find({ text: '继续' }))
+  await view.post('speech.changed', { ...current, jobId: 8, revision: 9 })
+  assert.equal(view.find(word)?.props.value, '')
+  assert.equal(view.find({ text: '跳到这里' }), null)
+  assert.deepEqual(view.errors, [])
   await view.unmount()
 })

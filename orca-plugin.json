@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "read-aloud",
   "name": "朗读",
-  "version": "3.10.4",
+  "version": "3.11.0",
   "description": "在 Windows 上自动朗读 Orca 的 AI 回复或选中文字。支持 Edge 在线语音、Windows 离线文字转语音和跨工作区续播。",
   "repository": "https://github.com/s486tt-ship-it/orca-read-aloud",
   "license": "MIT",
@@ -21,10 +21,12 @@
       { "on": "workspace.removed" }
     ],
     "commands": [
-      { "id": "toggle", "title": "朗读上一条回复 / 停止" }
+      { "id": "toggle", "title": "朗读上一条回复 / 停止" },
+      { "id": "pauseResume", "title": "暂停 / 继续朗读" }
     ],
     "keybindings": [
-      { "command": "toggle", "key": "Mod+Alt+R" }
+      { "command": "toggle", "key": "Mod+Alt+R" },
+      { "command": "pauseResume", "key": "Mod+Alt+P" }
     ],
     "statusBarItems": [
       { "id": "reader", "text": "朗读", "icon": "play", "tooltip": "朗读上一条回复 (Ctrl+Alt+R)", "command": "toggle" }

@@ -1,13 +1,19 @@
 import { spawn } from 'node:child_process'
-import { existsSync, readdirSync, mkdtempSync, rm } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
-import { nativeTools } from '../native/tools.mjs'
+import { nativeTools, reserveAudio } from '../native/tools.mjs'
 
 const PYTHON = fileURLToPath(new URL('./edge.py', import.meta.url))
+// 仅 LOCAL 正常合成后没有 PCM，进程仍可接收下一段。退出、超时和解码失败仍为 2。
+export const EMPTY_LOCAL_AUDIO = 13
 let workingPython
+const closing = new Set()
+
+export async function drainAudio() {
+  await Promise.all([...closing])
+}
 
 function candidates() {
   const paths = new Set()
@@ -28,6 +34,7 @@ function candidates() {
 // Each process handles one request at a time. Exit, timeout and cancellation all settle it.
 function channel(command, args, onPosition = () => {}) {
   const child = spawn(command, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] })
+  const exited = new Promise(resolve => child.once('close', resolve))
   const lines = createInterface({ input: child.stdout })
   let pending, timer, closed = false, paused = false, started = false
   let cues = []
@@ -38,10 +45,13 @@ function channel(command, args, onPosition = () => {}) {
     resolve?.(code)
   }
   function close() {
-    if (closed) return
-    closed = true
-    complete(2)
-    child.kill()
+    if (!closed) {
+      closed = true
+      complete(2)
+      child.stdin.destroy()
+      child.kill()
+    }
+    return exited
   }
   function arm() {
     clearTimeout(timer)
@@ -66,6 +76,9 @@ function channel(command, args, onPosition = () => {}) {
   child.on('close', () => { closed = true; complete(2) })
   return {
     send, close,
+    // END follows the file's close. On cancellation/error wait for the
+    // process and its pipes too, without stalling the next reading.
+    settled() { return closed ? exited : undefined },
     get cues() { return cues },
     pause(value) {
       paused = value
@@ -86,8 +99,16 @@ function channel(command, args, onPosition = () => {}) {
 }
 
 export function createAudio(onPosition) {
-  let edge, player, dir, closed = false, serial = 0
-  const timings = new Map()
+  let edge, player, closed = false, done
+  const files = new Map()
+  function release(path) {
+    const entry = files.get(path)
+    if (!entry) return
+    // Only files reserved by this instance can be released, exactly once.
+    entry.removing ??= Promise.resolve(entry.busy).then(() => entry.release())
+      .finally(() => files.delete(path))
+    return entry.removing
+  }
   async function connect() {
     const commands = new Set([workingPython, ...candidates()])
     for (const command of commands) {
@@ -99,7 +120,8 @@ export function createAudio(onPosition) {
         workingPython = command
         return true
       }
-      edge.close()
+      await edge.close()
+      edge = undefined
     }
     return false
   }
@@ -108,12 +130,22 @@ export function createAudio(onPosition) {
       if (closed) return null
       if (!edge && !(await connect())) return null
       if (closed) return null
-      if (!dir) dir = mkdtempSync(join(tmpdir(), 'orca-speech-'))
-      const path = join(dir, ++serial + '.mp3')
-      const code = await edge.request(JSON.stringify({ text, path, voice: config.voice, rate: config.rate }))
-      if (code !== 0 || closed) return null
-      timings.set(path, edge.cues)
-      return path
+      const entry = reserveAudio()
+      const { path, key } = entry
+      files.set(path, entry)
+      try {
+        const request = JSON.stringify({ text, path, key, voice: config.voice, rate: config.rate })
+        entry.busy = edge.request(request).then(async code => {
+          await edge.settled()
+          return code
+        })
+        const code = await entry.busy
+        if (code !== 0 || closed || !statSync(path).size) return null
+        entry.cues = edge.cues
+        return path
+      } finally {
+        if (!entry.cues && !closed) release(path)
+      }
     },
     play(text, file, config, fraction, paused) {
       if (closed) return Promise.resolve(2)
@@ -125,21 +157,23 @@ export function createAudio(onPosition) {
       const offset = Math.min(9999, Math.round(fraction * 10000))
       const fields = [file ? 'FILE' : 'LOCAL', offset, rate, encoded]
       if (!file) fields.push(config.language || 'zh-CN')
-      return player.request(fields.join(' '), timings.get(file))
+      const entry = files.get(file)
+      const playing = player.request(fields.join(' '), entry?.cues)
+      if (entry) entry.busy = playing.then(() => player.settled())
+      return playing
     },
     pause(value) { player?.pause(value) },
     seek(fraction) { player?.send('SEEK ' + Math.round(fraction * 10000)) },
     volume(value) { player?.send('VOL ' + value) },
-    release(path) {
-      timings.delete(path)
-      if (path) rm(path, { force: true }, () => {})
-    },
+    release,
     close() {
-      if (closed) return
+      if (closed) return done
       closed = true
-      edge?.close()
-      player?.close()
-      if (dir) rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 }, () => {})
+      done = Promise.all([edge?.close(), player?.close()])
+        .then(() => Promise.all([...files.keys()].map(release)))
+        .finally(() => closing.delete(done))
+      closing.add(done)
+      return done
     }
   }
 }

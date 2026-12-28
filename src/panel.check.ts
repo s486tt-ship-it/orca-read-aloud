@@ -2,7 +2,7 @@ import { defineCheck } from 'orca/testing'
 import { initial, type State } from './protocol'
 
 const playing: State = {
-  ...initial, playing: true, canLocate: true, message: 'Edge 在线语音', connection: '已连接当前聊天',
+  ...initial, jobId: 1, playing: true, canLocate: true, message: 'Edge 在线语音', connection: '已连接当前聊天',
   config: { ...initial.config, rate: 10, volume: 300 }, orcaLocale: 'zh-CN',
   playback: { index: 4, count: 16, elapsed: 83, duration: 252, engine: 'edge', paused: false,
     preview: '我们可以从这里开始，先听一听新版本的朗读效果。' }
@@ -10,6 +10,8 @@ const playing: State = {
 export default defineCheck({
   fresh: { requests: { 'speech.get': () => ({ ...initial, connection: '已连接当前聊天' }) } },
   playing: { requests: { 'speech.get': () => playing } },
+  locating: { requests: { 'speech.get': () => ({ ...playing, location: 'locating' }) } },
+  missing: { requests: { 'speech.get': () => ({ ...playing, location: 'missing' }) } },
   fallback: { requests: { 'speech.get': () => ({ ...playing, message: '在线异常，已切换本地语音',
     playback: { ...playing.playback!, engine: 'local' } }) } },
   trackingFilled: { requests: { 'speech.get': () => ({ ...playing, config: { ...playing.config, trackingFill: true } }) } },
@@ -24,6 +26,8 @@ export default defineCheck({
   syncError: { requests: { 'speech.get': () => ({ ...initial, orcaLocale: 'zh-CN', syncSettings: true,
     syncError: true, voiceStorageError: true }) } },
   paused: { requests: { 'speech.get': () => ({ ...playing, queued: 2, playback: { ...playing.playback!, paused: true } }) } },
+  missingVoice: { requests: { 'speech.get': () => ({ ...playing, queued: 2, message: '缺少对应的 Windows 语音',
+    playback: { ...playing.playback!, engine: 'local', paused: true, interruption: 'voice' } }) } },
   interrupted: { requests: { 'speech.get': () => ({ ...playing, orcaLocale: 'en-US',
     message: '播放中断，请点继续', playback: { ...playing.playback!, paused: true } }) } },
   retrying: { requests: { 'speech.get': () => ({ ...playing, orcaLocale: 'pt-BR', message: '朗读暂时中断，正在重试' }) } },

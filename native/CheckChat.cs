@@ -101,6 +101,7 @@ static partial class Reader {
         SetRange(key, start, length, color, selectionText);
         return CheckCurrent();
     }
+    static HighlightFrame highlightForCheck;
     static async Task<Rectangle> CheckCurrent() {
         HighlightFrame snapshot = null;
         for (int i = 0; i < 20; i++) {
@@ -111,6 +112,7 @@ static partial class Reader {
             await Task.Delay(55);
         }
         Require(snapshot != null && snapshot.Current(current, mark) && snapshot.Lines.Length > 0, "Missing lines at " + mark.Start);
+        highlightForCheck = snapshot;
         DrawHighlight(snapshot.Lines, mark.Tint);
         Require(overlay.Visible, "Hidden overlay");
         Require(overlay.Filled == trackingFill, "Incorrect initial fill");
@@ -252,6 +254,17 @@ static partial class Reader {
         Require(follow.Detached, "Did not detach during " + step);
         Console.WriteLine("PASS  {0} scrollTop={1} cue={2}", step, position, mark.Start);
     }
+    static async Task<string> CaptureSelection(int sessionId) {
+        SelectionAnchor anchor = null;
+        var text = await Task.Run(() => { string id; return ReadSelection(out id, out anchor); });
+        Require(anchor != null, "Missing selection anchor");
+        pendingSelection = anchor;
+        HandleCommand("SESSION " + sessionId + " 0");
+        HandleCommand("BIND " + sessionId + " " + anchor.Key);
+        Require(selected == anchor, "Wrong session anchor");
+        return text;
+    }
+
     static async Task CheckFollow(CoreWebView2 web) {
         current = await Task.Run(() => Scan(host));
         var input = new ChatInput();
@@ -321,8 +334,7 @@ static partial class Reader {
         await CheckBounds(web, await CheckCurrent(), "selectedEnd");
         await web.ExecuteScriptAsync("window.getSelection().selectAllChildren(document.getElementById('selection'))");
         current = await Task.Run(() => Scan(host));
-        string selectionText = await Task.Run(() => { string id; return ReadSelection(out id); });
-        HandleCommand("SESSION 3 0");
+        string selectionText = await CaptureSelection(3);
         await CheckRange(selected.Key, 0, 5, color, selectionText);
         await Gesture(web, "chat.scrollHeight");
         await web.ExecuteScriptAsync("const p=document.getElementById('selection');p.replaceWith(p.cloneNode(true));window.getSelection().removeAllRanges()");
@@ -342,6 +354,30 @@ static partial class Reader {
         HandleCommand("REVEAL");
         await CheckBounds(web, await CheckCurrent(), "selectedEnd");
 
+        var first = selected;
+        await web.ExecuteScriptAsync("chat.scrollTop=chat.scrollHeight;window.getSelection().selectAllChildren(document.getElementById('next'))");
+        await Task.Delay(250);
+        current = await Task.Run(() => Scan(host));
+        var secondText = await CaptureSelection(9);
+        var second = selected;
+        Require(secondText == "新的位置。" && second != first, "Missing second selection");
+        foreach (int session in new[] { 3, 9, 3, 9 }) {
+            HandleCommand("MARK -");
+            await Sample();
+            await web.ExecuteScriptAsync(remount);
+            await Task.Delay(260);
+            HandleCommand("SESSION " + session + " 0");
+            HandleCommand("RESTORE " + session);
+            Require(selected == (session == 3 ? first : second), "Swapped selection");
+            SetRange(selected.Key, session == 3 ? 5 : 0, 5, color, session == 3 ? selectionText : secondText);
+            HandleCommand("REVEAL " + session + " 1");
+            await CheckBounds(web, await CheckCurrent(), session == 3 ? "selectedEnd" : "next");
+            Require(LocationResult(highlightForCheck, 0) == "LOCATED " + session + " 1", "Missing location receipt");
+        }
+        HandleCommand("RELEASE 3");
+        HandleCommand("RELEASE 9");
+        Require(selected == null && selections.Count == 0, "Retained stopped selection");
+        Console.WriteLine("PASS  two selections after four remounts, stable receipts and release");
         HandleCommand("SESSION 4 0");
         string source = current.Latest.Key;
         await CheckBounds(web, await CheckRange(source, end, 5, color), "next");
@@ -400,7 +436,7 @@ static partial class Reader {
         }
         await web.ExecuteScriptAsync("window.getSelection().selectAllChildren(document.getElementById('selection'))");
         current = await Task.Run(() => Scan(host));
-        string selectionText = await Task.Run(() => { string id; return ReadSelection(out id); });
+        string selectionText = await CaptureSelection(5);
         Require(selectionText == "选区开头。选区末句。", "Missing Ctrl selection");
         await CheckBounds(web, await CheckRange(selected.Key, 5, 5, "#FF862E", selectionText), "selectedEnd");
         await web.ExecuteScriptAsync("const sel=document.getElementById('selection'); sel.replaceWith(sel.cloneNode(true)); window.getSelection().removeAllRanges()");

@@ -132,6 +132,8 @@ static class AudioGain {
     }
 
     static int Main(string[] args) {
+        if (args.Length > 0 && (args[0] == "--sweep" || args[0] == "--release-audio" ||
+            args[0] == "--discard-build")) return Storage.Run(args);
         if (args.Length == 1 && args[0] == "--play") return Player.Run();
         if (args.Length == 1 && args[0] == "--check-protocol") return Player.CheckProtocol();
         if (args.Length < 3) {

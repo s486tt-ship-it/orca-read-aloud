@@ -20,8 +20,10 @@ async function fixture(config = {}, save) {
   function create(position) {
     const player = {
       closed: false, paused: false, position,
-      prepare() { preparations++; return Promise.resolve('sample.mp3') },
+      prepared: [],
+      prepare(text) { preparations++; player.prepared.push(text); return Promise.resolve('sample.mp3') },
       play(text, file, settings, offset, paused) {
+        player.spoken = text
         player.settings = settings
         player.offset = offset
         player.local = !file
@@ -185,10 +187,10 @@ test('manual browsing belongs to the reading job across cues, pause, tracking an
   await t.switchTo('B')
   await t.switchTo('A')
   assert.equal(sessions().at(-1), 'SESSION 1 1')
-  assert.ok(!t.commands.includes('REVEAL'))
+  assert.ok(!t.commands.some(line => line.startsWith('REVEAL')))
   await t.worker.request('speech.control', { action: 'reveal' })
-  assert.equal(t.commands.at(-1), 'REVEAL')
-  t.emit('FOLLOWING 1')
+  assert.equal(t.commands.at(-1), 'REVEAL 1 1')
+  t.emit('LOCATED 1 1')
   await t.switchTo('B')
   await t.switchTo('A')
   assert.equal(sessions().at(-1), 'SESSION 1 0')
@@ -234,10 +236,10 @@ test('only a parked job can rebind after a workspace return, before the current 
     assert.ok(t.commands.slice(start + 2).some(line => line.startsWith('MARK row 5 9 ')))
     assert.equal((await t.get()).playback.elapsed, before.playback.elapsed)
     assert.equal((await t.get()).canLocate, true)
-    assert.ok(!t.commands.includes('REVEAL'))
+    assert.ok(!t.commands.some(line => line.startsWith('REVEAL')))
   }
   await t.worker.request('speech.control', { action: 'reveal' })
-  assert.equal(t.commands.at(-1), 'REVEAL')
+  assert.equal(t.commands.at(-1), 'REVEAL 1 1')
   await t.worker.request('speech.stop')
   t.emit('MANUAL replacement ' + t.sample)
   await flush()
@@ -261,8 +263,10 @@ test('reveal follows the latest cue, repeats during pause and never restarts or 
   const before = await t.get()
   await reveal()
   await reveal()
-  assert.deepEqual(await t.get(), before)
-  assert.deepEqual(t.commands.slice(-4), ['REVEAL', 'MARK row 4 8 #348BFF 4 8' + twoSentences, 'REVEAL', 'REVEAL'])
+  assert.deepEqual(await t.get(), { ...before, revision: before.revision + 2, location: 'locating' })
+  assert.deepEqual(t.commands.slice(-5), ['REVEAL 1 1', 'MARK row 4 8 #348BFF 4 8' + twoSentences, 'REVEAL 1 2', 'REVEAL 1 3', 'REVEAL 1 4'])
+  t.emit('LOCATED 1 1')
+  assert.equal((await t.get()).location, 'locating')
   assert.equal(t.players.length, 1)
   assert.ok(player.paused && !player.closed)
   await t.switchTo('B')
@@ -277,12 +281,12 @@ test('reveal follows the latest cue, repeats during pause and never restarts or 
   t.emit('SELECT - ' + t.sample + ' @anchor')
   await flush()
   assert.equal((await reveal()).canLocate, true)
-  assert.deepEqual(t.commands.slice(-2), ['MARK @anchor 0 4 #348BFF' + sampleSpan, 'REVEAL'])
+  assert.deepEqual(t.commands.slice(-2), ['MARK @anchor 0 4 #348BFF' + sampleSpan, 'REVEAL 2 6'])
   await t.worker.request('speech.stop')
   await t.worker.request('speech.start', { source: 'text', text: '自定义文本' })
   await flush()
   assert.equal((await reveal()).canLocate, false)
-  assert.equal(t.commands.filter(line => line === 'REVEAL').length, 5)
+  assert.equal(t.commands.filter(line => line.startsWith('REVEAL')).length, 6)
   await t.worker.deactivate()
 })
 
@@ -509,5 +513,347 @@ test('a queued offline lock takes effect before earlier writes and stays local a
   await t.worker.request('speech.configure', { offlineOnly: true })
   assert.equal((await t.get()).offlineError, false)
   assert.equal((await t.get()).config.offlineOnly, true)
+  await t.worker.deactivate()
+})
+
+test('missing Windows voice holds segment two, deduplicates the queue and retries only on demand', async () => {
+  const t = await fixture({ provider: 'edge', arrival: 'queue' }, async () => {})
+  const control = action => t.worker.request('speech.control', { action })
+  async function end(code) {
+    t.players.at(-1).finish(code)
+    await flush()
+  }
+  try {
+    await t.switchTo('A')
+    t.emit('MANUAL row ' + Buffer.from('甲。\n乙。\n丙。').toString('base64'))
+    await flush()
+    for (const id of ['b', 'c']) {
+      t.complete('a', id, false)
+      t.emit('AUTO ' + id + ' ' + Buffer.from(id).toString('base64'))
+    }
+    await end(0)
+    t.players[0].position(8, 20)
+    for (let i = 0; i < 3; i++) await end(2)
+    assert.equal(t.players.at(-1).local, true)
+    await end(12)
+    const check = async () => {
+      const state = await t.get()
+      assert.equal(state.queued, 2)
+      assert.equal(state.playback.index, 1)
+      assert.equal(state.playback.elapsed, 28)
+      assert.equal(state.playback.paused, true)
+      assert.equal(state.playback.interruption, 'voice')
+    }
+    await check()
+    await t.switchTo('B')
+    await t.switchTo('A')
+    t.players[0].position(0, 20)
+    await check()
+    assert.equal(t.players.length, 4)
+    for (let i = 0; i < 2; i++) {
+      await control('resume')
+      await flush()
+      assert.equal(t.players.at(-1).offset, 0.4)
+      for (let n = 0; n < 3; n++) await end(2)
+      await end(12)
+      await check()
+    }
+    const count = t.players.length
+    await t.worker.request('speech.configure', { voice: 'zh-CN-YunxiNeural' })
+    await control('resume')
+    await control('resume')
+    await flush()
+    assert.equal(t.players.length, count + 1)
+    assert.equal(t.players.at(-1).settings.voice, 'zh-CN-YunxiNeural')
+    assert.equal(t.players.at(-1).offset, 0.4)
+    for (const part of ['乙。', '丙。', 'b', 'c']) {
+      assert.equal((await t.get()).playback.preview, part)
+      await end(0)
+    }
+    assert.equal((await t.get()).playing, false)
+    assert.equal((await t.get()).queued, 0)
+  } finally { await t.worker.deactivate() }
+})
+
+test('missing voice with offline lock never prepares online audio, Stop releases the queue', async () => {
+  const t = await fixture({ provider: 'edge', offlineOnly: true, arrival: 'queue' })
+  try {
+    t.emit('MANUAL row ' + t.sample)
+    t.complete('a', 'later')
+    await flush()
+    for (let i = 1; i <= 3; i++) {
+      t.players.at(-1).finish(12)
+      await flush()
+      assert.equal((await t.get()).queued, 1)
+      await t.worker.request('speech.control', { action: 'retryOnline' })
+      assert.equal(t.players.length, i)
+      if (i < 3) await t.worker.request('speech.control', { action: 'resume' })
+    }
+    assert.equal(t.preparations(), 0)
+    await t.worker.request('speech.stop')
+    await t.worker.request('speech.control', { action: 'resume' })
+    assert.equal((await t.get()).queued, 0)
+    assert.equal((await t.get()).playback, null)
+    assert.ok(t.players.every(p => p.closed))
+  } finally { await t.worker.deactivate() }
+})
+
+test('location feedback follows the active request only, through repeated clicks, scrolling and pauses', async () => {
+  const t = await fixture()
+  const reveal = () => t.worker.request('speech.control', { action: 'reveal' })
+  try {
+    t.emit('MANUAL row ' + t.sample)
+    await flush()
+    t.emit('DETACHED 1')
+    assert.equal((await t.get()).location, 'manual')
+    await t.worker.request('speech.control', { action: 'pause' })
+    assert.equal((await reveal()).location, 'locating')
+    await reveal()
+    t.emit('LOCATED 1 1')
+    t.emit('LOCATED 2 2')
+    assert.equal((await t.get()).location, 'locating')
+    t.emit('MISSING 1 2')
+    t.emit('LOCATED 1 2')
+    assert.equal((await t.get()).location, 'missing')
+    await reveal()
+    t.emit('DETACHED 1')
+    t.emit('LOCATED 1 3')
+    assert.equal((await t.get()).location, 'manual')
+    await reveal()
+    t.emit('LOCATED 1 4')
+    assert.equal((await t.get()).location, 'located')
+    assert.equal((await t.get()).playback.paused, true)
+    await reveal()
+    await t.worker.request('speech.stop')
+    t.emit('LOCATED 1 5')
+    assert.equal((await t.get()).location, undefined)
+  } finally { await t.worker.deactivate() }
+})
+
+test('Ctrl anchors belong to their own workspace job, including identical reply ids, until released', async () => {
+  const t = await fixture()
+  const command = prefix => t.commands.filter(line => line.startsWith(prefix))
+  try {
+    for (const name of ['A', 'B']) {
+      await t.switchTo(name)
+      t.emit('SELECT same ' + t.sample + ' @' + name)
+      await flush()
+    }
+    assert.deepEqual(command('BIND '), ['BIND 1 @A', 'BIND 2 @B'])
+    for (const name of ['A', 'B', 'A']) {
+      await t.switchTo(name)
+      const id = name === 'A' ? '1' : '2'
+      assert.equal(command('RESTORE ').at(-1), 'RESTORE ' + id)
+      assert.equal(command('MARK ').at(-1), 'MARK @' + name + ' 0 4 #348BFF' + sampleSpan)
+      assert.equal((await t.get()).suspended, 1)
+      assert.deepEqual(command('RELEASE '), [])
+    }
+    await t.worker.request('speech.stop')
+    assert.deepEqual(command('RELEASE '), ['RELEASE 1'])
+    await t.switchTo('B')
+    assert.equal(command('MARK ').at(-1), 'MARK @B 0 4 #348BFF' + sampleSpan)
+    t.players.at(-1).finish(0)
+    await flush()
+    assert.deepEqual(command('RELEASE '), ['RELEASE 1', 'RELEASE 2'])
+  } finally { await t.worker.deactivate() }
+})
+
+test('a delayed Ctrl drag from a departed workspace cannot start the next job', async () => {
+  const t = await fixture()
+  try {
+    await t.switchTo('A')
+    await t.switchTo('B')
+    t.emit('SELECT same ' + t.sample + ' @departed 0')
+    await flush()
+    assert.equal(t.players.length, 0)
+    t.emit('SELECT same ' + t.sample + ' @active 1')
+    await flush()
+    assert.equal(t.players.length, 1)
+    assert.ok(t.commands.includes('BIND 1 @active'))
+    await t.switchTo('A')
+    await t.worker.request('speech.control', { action: 'stopAll' })
+    assert.equal(t.commands.filter(s => s === 'RELEASE 1').length, 1)
+  } finally { await t.worker.deactivate() }
+})
+
+test('pauseResume is idle-safe, preserves queue and respects manual pause on workspace return', async () => {
+  const t = await fixture()
+  const togglePause = () => t.worker.command('pauseResume')
+  try {
+    await t.switchTo('A')
+    const idle = await t.get()
+    await togglePause()
+    assert.deepEqual(await t.get(), idle)
+    await t.worker.request('speech.configure', { arrival: 'queue' })
+    t.emit('MANUAL row ' + t.sample)
+    t.complete('a', 'next')
+    await flush()
+    t.players[0].position(6, 20)
+    await togglePause()
+    assert.equal((await t.get()).playback.paused, true)
+    await t.switchTo('B')
+    await togglePause()
+    assert.equal((await t.get()).playing, false)
+    await t.switchTo('A')
+    assert.equal((await t.get()).playback.paused, true)
+    await togglePause()
+    const state = await t.get()
+    assert.equal(state.playback.paused, false)
+    assert.equal(state.playback.elapsed, 6)
+    assert.equal(state.queued, 1)
+    assert.equal(t.players.length, 1)
+    await t.worker.command('toggle')
+    assert.equal((await t.get()).playing, false)
+    assert.equal((await t.get()).queued, 0)
+  } finally { await t.worker.deactivate() }
+})
+
+test('development snapshots return JSON-safe state before audio, at first position and after release', async () => {
+  const t = await fixture()
+  try {
+    const checkState = async () => {
+      const current = await t.get()
+      assert.deepEqual(current, JSON.parse(JSON.stringify(current)))
+    }
+    await checkState()
+    t.emit('MANUAL row ' + t.sample)
+    await flush()
+    await checkState()
+    t.emit('DETACHED 1')
+    await checkState()
+    t.players[0].finish(12)
+    await flush()
+    await checkState()
+    await t.worker.request('speech.stop')
+    await checkState()
+  } finally { await t.worker.deactivate() }
+})
+
+test('in-memory keyword and paragraph jumps address repeated hits exactly, with stale work rejected', async () => {
+  const t = await fixture({ provider: 'edge', arrival: 'queue' })
+  try {
+    const source = '开头。\n甲样例。乙样例。\n尾声 Sample+。'
+    t.emit('MANUAL row ' + Buffer.from(source).toString('base64'))
+    t.complete('a', 'later')
+    await flush()
+    await t.worker.request('speech.control', { action: 'pause' })
+    const before = await t.get()
+    const jobId = before.jobId
+    const search = (query, hit = 0) => t.worker.request('speech.find', { jobId, query, hit })
+    const jump = (segment, offset = 0) => t.worker.request('speech.jump', { jobId, segment, offset })
+    assert.equal(await search('  '), null)
+    assert.equal(await search('未出现'), null)
+    assert.equal(await search('样例', 2), null)
+    assert.equal((await search('sample+')).segment, 3)
+    for (const n of [0, -1, 1.5, 4]) await jump(n)
+    await jump(2, 1000)
+    assert.deepEqual(await t.get(), before)
+    const first = await search('样例')
+    const second = await search('样例', 1)
+    assert.equal(first.total, 2)
+    assert.equal(first.offset, 1)
+    assert.equal(second.offset, 5)
+    assert.equal(second.segment, 2)
+    await jump(second.segment, second.offset)
+    await flush()
+    let state = await t.get()
+    assert.equal(state.playback.paused, true)
+    assert.equal(state.playback.index, 1)
+    assert.equal(state.queued, 1)
+    assert.equal(state.playback.range.start, source.lastIndexOf('样例'))
+    assert.equal(t.players.at(-1).spoken, '样例。')
+    assert.equal(t.players.at(-1).prepared[0], '样例。')
+    assert.equal(t.players.at(-1).paused, true)
+    await jump(2)
+    await flush()
+    assert.equal(t.players.at(-1).spoken, '甲样例。乙样例。')
+    await jump(3)
+    await flush()
+    state = await t.get()
+    assert.equal(state.playback.paused, true)
+    assert.equal(state.playback.index, 2)
+    await t.worker.command('pauseResume')
+    await jump(1)
+    await flush()
+    assert.equal((await t.get()).playback.paused, false)
+    await t.worker.request('speech.control', { action: 'nextReply' })
+    await flush()
+    const next = await t.get()
+    assert.notEqual(next.jobId, jobId)
+    assert.equal(await search('固定'), null)
+    await jump(1)
+    assert.deepEqual(await t.get(), next)
+  } finally { await t.worker.deactivate() }
+})
+
+test('tree lines and rating replacements retain source coordinates for replies, Ctrl selections and custom text', async () => {
+  const text = '│\r\n👩‍💻前句。\r\n└─────┬────┘↓\r\n⭐️⭐︎。后句。\r\n↓'
+  const sample = Buffer.from(text).toString('base64')
+  for (const source of ['row', '@anchor', 'text']) {
+    const t = await fixture({ provider: 'edge', language: 'zh-CN' })
+    if (source === 'text') await t.worker.request('speech.start', { source, text })
+    else t.emit(source === 'row' ? 'MANUAL row ' + sample : 'SELECT row ' + sample + ' @anchor')
+    await flush()
+    const audio = t.players[0]
+    assert.equal((await t.get()).playback.count, 2)
+    assert.equal(audio.prepared[1], '两颗星。后句。')
+    audio.finish(0)
+    await flush()
+    audio.position(1, 10, [{ time: 0, index: 0 }, { time: 5, index: 4 }])
+    const state = await t.get()
+    const start = text.indexOf('⭐')
+    const end = text.indexOf('后句')
+    assert.deepEqual(state.playback.range, { start, end })
+    const marks = t.commands.filter(line => line.startsWith('MARK ') && line !== 'MARK -')
+    if (source === 'text') assert.equal(marks.length, 0)
+    else assert.ok(marks.at(-1).startsWith('MARK ' + source + ' ' + start + ' ' + end + ' '))
+    await t.worker.request('speech.control', { action: 'pause' })
+    const hit = await t.worker.request('speech.find', { jobId: state.jobId, query: '后句', hit: 0 })
+    assert.equal(hit.segment, 2)
+    await t.worker.request('speech.jump', { jobId: state.jobId, segment: hit.segment, offset: hit.offset })
+    await flush()
+    const jumped = (await t.get()).playback
+    assert.equal(jumped.paused, true)
+    assert.equal(jumped.range.start, end)
+    assert.equal(jumped.range.end, end + 3)
+    await t.worker.request('speech.control', { action: 'resume' })
+    t.players.at(-1).finish(0)
+    await flush()
+    assert.equal((await t.get()).playing, false)
+    await t.worker.deactivate()
+  }
+})
+
+test('empty drawings and silent symbol jobs advance a reply queue once, lexical failures retain it', async () => {
+  const t = await fixture({ arrival: 'queue' })
+  t.complete('a', 'first')
+  await flush()
+  for (const [id, value] of [['tree', '│\n╰━━━┴━━━╯↓'], ['silent', '∑'], ['word', '正文'], ['last', '最后一条']]) {
+    t.complete('a', id, false)
+    t.emit('AUTO ' + id + ' ' + Buffer.from(value).toString('base64'))
+  }
+  assert.equal((await t.get()).queued, 4)
+  t.players[0].finish(0)
+  await flush()
+  assert.equal(t.players[1].spoken, '∑')
+  t.players[1].finish(13)
+  await flush()
+  for (let n = 0; n < 3; n++) {
+    assert.equal(t.players.at(-1).spoken, '正文')
+    t.players.at(-1).finish(13)
+    await flush()
+  }
+  const held = await t.get()
+  assert.equal(held.playback.interruption, 'player')
+  assert.equal(held.queued, 1)
+  await t.worker.request('speech.control', { action: 'resume' })
+  await flush()
+  t.players.at(-1).finish(0)
+  await flush()
+  assert.equal(t.players.at(-1).spoken, '最后一条')
+  t.players.at(-1).finish(0)
+  await flush()
+  assert.equal((await t.get()).playing, false)
+  assert.equal((await t.get()).queued, 0)
   await t.worker.deactivate()
 })

@@ -4,6 +4,21 @@ import { interfaceLanguages, resolveLanguage } from './languages.ts'
 const locales = ['zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'de-DE', 'es-ES', 'fr-FR', 'pt-BR', 'ru-RU', 'tr-TR']
 type Row = [tw: string, en: string, ja: string, ko: string, de: string, es: string, fr: string, pt: string, ru: string, tr: string]
 const messages: Record<string, Row> = {
+  '暂停 / 继续朗读': ['暫停 / 繼續朗讀', 'Pause / resume reading', '読み上げの一時停止 / 再開', '읽기 일시 중지 / 계속', 'Vorlesen pausieren / fortsetzen', 'Pausar / reanudar lectura', 'Suspendre / reprendre la lecture', 'Pausar / retomar leitura', 'Приостановить / продолжить чтение', 'Okumayı duraklat / sürdür'],
+  '关键词': ['關鍵詞', 'Keyword', 'キーワード', '키워드', 'Suchwort', 'Palabra', 'Mot-clé', 'Palavra', 'Слово', 'Anahtar'],
+  '查找': ['查找', 'Find', '検索', '찾기', 'Suchen', 'Buscar', 'Chercher', 'Buscar', 'Найти', 'Bul'],
+  '段号': ['段號', 'Segment', '段落番号', '단락 번호', 'Abschnitt', 'Sección', 'Section', 'Trecho', 'Номер', 'Bölüm'],
+  '跳转': ['跳轉', 'Go', '移動', '이동', 'Springen', 'Ir', 'Aller', 'Ir', 'Перейти', 'Git'],
+  '请输入关键词': ['請輸入關鍵詞', 'Enter a keyword', 'キーワードを入力', '키워드 입력', 'Suchwort eingeben', 'Escribe una palabra', 'Saisir un mot', 'Digite uma palavra', 'Введите слово', 'Kelime girin'],
+  '未找到匹配': ['找不到符合項目', 'No matches', '一致なし', '일치 없음', 'Keine Treffer', 'Sin resultados', 'Aucun résultat', 'Nenhum resultado', 'Нет совпадений', 'Eşleşme yok'],
+  '请输入段号': ['請輸入段號', 'Enter a segment number', '段落番号を入力', '단락 번호 입력', 'Abschnitt angeben', 'Escribe el número', 'Indiquer le numéro', 'Digite o número', 'Введите номер', 'Bölüm girin'],
+  '上一处': ['上一處', 'Previous match', '前の一致', '이전 결과', 'Voriger Treffer', 'Anterior', 'Précédent', 'Anterior', 'Назад', 'Önceki'],
+  '下一处': ['下一處', 'Next match', '次の一致', '다음 결과', 'Nächster Treffer', 'Siguiente', 'Suivant', 'Próximo', 'Далее', 'Sonraki'],
+  '跳到这里': ['跳到這裡', 'Go here', 'ここへ移動', '여기로 이동', 'Hierhin', 'Ir aquí', 'Aller ici', 'Ir aqui', 'Сюда', 'Buraya git'],
+  '手动浏览': ['手動瀏覽', 'Browsing manually', '手動スクロール中', '수동 탐색', 'Manuell scrollen', 'Desplazamiento manual', 'Défilement manuel', 'Rolagem manual', 'Ручная прокрутка', 'Elle kaydırma'],
+  '定位中…': ['定位中…', 'Locating…', '検索中…', '찾는 중…', 'Suche läuft…', 'Buscando…', 'Recherche…', 'Localizando…', 'Поиск…', 'Aranıyor…'],
+  '已回到原文': ['已回到原文', 'Back at the text', '本文に戻りました', '원문으로 돌아옴', 'Text gefunden', 'Texto localizado', 'Texte retrouvé', 'Texto localizado', 'Текст найден', 'Metin bulundu'],
+  '找不到原文': ['找不到原文', 'Text not found', '本文が見つかりません', '원문을 찾을 수 없음', 'Text nicht gefunden', 'Texto no encontrado', 'Texte introuvable', 'Texto não encontrado', 'Текст не найден', 'Metin bulunamadı'],
   '朗读追踪': ['朗讀追蹤', 'Follow reading', '読み上げ位置を追跡', '읽는 위치 따라가기', 'Leseposition folgen', 'Seguir lectura', 'Suivre la lecture', 'Acompanhar leitura', 'Следить за чтением', 'Okumayı takip et'],
   '回到朗读位置': ['回到朗讀位置', 'Back to reading position', '読み上げ位置に戻る', '읽는 위치로 돌아가기', 'Zur Leseposition', 'Volver al punto de lectura', 'Revenir au passage lu', 'Voltar ao trecho em leitura', 'К месту чтения', 'Okuma konumuna dön'],
   '框选颜色': ['框選顏色', 'Highlight color', '枠の色', '강조 색상', 'Rahmenfarbe', 'Color del marco', 'Couleur du cadre', 'Cor do destaque', 'Цвет рамки', 'Çerçeve rengi'],

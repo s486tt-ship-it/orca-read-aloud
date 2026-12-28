@@ -9,6 +9,8 @@ using System.Threading;
 
 // One process per reading. All text crosses stdin in UTF-8 base64, never command arguments.
 static class Player {
+    // System.Speech 对部分符号正常返回，但没有写入任何采样。此时播放器仍可用。
+    const int EmptyLocalAudio = 13;
     [StructLayout(LayoutKind.Sequential, Pack = 2)]
     struct Format {
         public ushort Tag, Channels;
@@ -160,6 +162,7 @@ static class Player {
                 Console.WriteLine("VOICE " + voice.VoiceInfo.Culture.Name);
         }
         Console.WriteLine("GAIN 300");
+        Console.WriteLine("EMPTY_LOCAL " + EmptyLocalAudio);
         return 0;
     }
     static int Segment(string[] fields, ref SpeechSynthesizer synth, ref string language) {
@@ -192,6 +195,7 @@ static class Player {
                 synth.SetOutputToNull();
                 pcm = stream.ToArray();
             }
+            if (pcm.Length == 0) return EmptyLocalAudio;
         }
         Play(pcm, channels, rate, start);
         return 0;
@@ -224,7 +228,7 @@ static class Player {
                 if (stopped) break;
                 int code = Segment(item, ref synth, ref language);
                 Console.WriteLine("END " + code);
-                if (code != 0) return code;
+                if (code != 0 && code != EmptyLocalAudio) return code;
             }
             return 0;
         } catch (Exception error) {

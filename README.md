@@ -10,6 +10,14 @@
   <img src="docs/assets/cover.webp" width="560" alt="Orca Read Aloud 朗读插件，按 Ctrl+Alt+R 朗读上一条回复或停止播放">
 </p>
 
+## 3.11.0 有什么新变化
+
+**遇到树形图也能接着听。** 智能模式跳过独立的框线、转角和箭头，按行读出左右两列，继续读图后的文字。中文语音把 ⭐ 读作「一颗星」，⭐⭐ 读作「两颗星」。连续的实星合并计数，混排的 ☆ 不算实星。聊天原文和输入框保持原样。
+
+**长文可以直接跳到想听的位置。** 按 **Ctrl + Alt + P** 暂停，点播放器的 **…**，输入关键词后按回车。用「上一处」「下一处」选好位置，点「跳到这里」。也可以直接输入段号后按回车。暂停时跳转仍保持暂停，再按一次快捷键继续。
+
+**从 3.10.4 更新**　先听完需要保留进度的内容。新增命令和快捷键可能让 Orca 提示重新确认，权限和设置键不变。首次运行会在 Windows 本机重新编译两个助手。
+
 ## 安装
 
 需要 **64 位 Windows**、Orca 桌面版 1.4.248 或更新版本、Git 和 .NET Framework 4.x。首次启动时，插件用系统的 C# 编译器在本机生成两个辅助程序，之后会复用它们。
@@ -29,13 +37,13 @@
 **从 GitHub 安装**
 
 1. 打开 **设置 → 插件 → 添加插件 → 从 Git URL…**。
-2. 在「仓库 URL」中粘贴 `https://github.com/s486tt-ship-it/orca-read-aloud`。Orca 会选取最新版本标签。要指定 3.10.4，可使用下方 PowerShell 命令。
+2. 在「仓库 URL」中粘贴 `https://github.com/s486tt-ship-it/orca-read-aloud`。Orca 会选取最新版本标签。要指定 3.11.0，可使用下方 PowerShell 命令。
 3. 核对版本和发布者，点「继续」，按提示确认权限并启用插件。
 
 **从 ZIP 压缩包安装**
 
-1. 下载 [3.10.4 源码 ZIP](https://github.com/s486tt-ship-it/orca-read-aloud/archive/refs/tags/v3.10.4.zip) 并解压。
-2. 打开 **设置 → 插件 → 添加插件 → 从文件夹…**，选择直接包含 `orca-plugin.json` 的文件夹，通常是 `orca-read-aloud-3.10.4`。
+1. 下载 [3.11.0 源码 ZIP](https://github.com/s486tt-ship-it/orca-read-aloud/archive/refs/tags/v3.11.0.zip) 并解压。
+2. 打开 **设置 → 插件 → 添加插件 → 从文件夹…**，选择直接包含 `orca-plugin.json` 的文件夹，通常是 `orca-read-aloud-3.11.0`。
 3. 确认文件夹路径和权限，按提示安装并启用。以后升级时，下载新版本并用新解压的文件夹重复以上步骤。
 
 **使用 PowerShell 安装**
@@ -46,7 +54,7 @@
 orca plugin install s486tt-ship-it/orca-read-aloud
 ~~~
 
-如需固定到 3.10.4，改用 `orca plugin install s486tt-ship-it/orca-read-aloud --ref v3.10.4`。
+如需固定到 3.11.0，改用 `orca plugin install s486tt-ship-it/orca-read-aloud --ref v3.11.0`。
 
 如果 Orca 返回 `approval_required`，核对发布者 `s486tt-ship-it` 和权限，同意后执行它给出的带 `--approve` 的完整命令。通过 GitHub 安装后，可运行 `orca plugin update s486tt-ship-it.read-aloud` 更新。
 
@@ -67,6 +75,7 @@ orca plugin install s486tt-ship-it/orca-read-aloud
 | --- | --- |
 | 每条新回复 | 打开「朗读回复」。插件等待生成完成，打开历史聊天时会略过已有消息 |
 | 上一条回复 | 按 **Ctrl + Alt + R**，或点状态栏「朗读」。再次按下会停止播放或取消获取 |
+| 暂停或继续 | 按 **Ctrl + Alt + P**，或在命令面板中选择「暂停 / 继续朗读」。空闲时不会启动朗读 |
 | 某一条旧回复 | 保持 Orca 在前台，滚动到这条回复，点击时间旁的小喇叭。再点一次停止 |
 | 选中的几句话 | 按住 **Ctrl**，在聊天区用鼠标左键拖选，松开即读。可在「高级设置」独立关闭 |
 | 当前朗读位置 | 「朗读追踪」默认开启，在原对话中用透明底的边框标出当前句，必要时自动滚动。在「高级设置」调整「框选颜色」和「选框填充」 |
@@ -84,6 +93,9 @@ orca plugin install s486tt-ship-it/orca-read-aloud
 | 完整 | 按原文分段，包括 Markdown 标记 |
 
 ### 切换项目、跳段和排队
+
+- **关键词与段号**　查找在每个朗读段内独立匹配，不跨段。按实际朗读的文字搜索，例如查找「两颗星」。跳到段内命中时，前半段用时按长度估算。
+- **原文位置**　不同项目的 Ctrl 选读各自保留选区。点「回到朗读位置」会先显示「定位中…」。成功后恢复跟随，无法确认原文时显示「找不到原文」。暂停时定位不会自动播放。
 
 - **跨工作区续播**　切走时自动暂停，切回时恢复。手动暂停过的内容要点「继续」。切回时若聊天视图已重建，插件会核对原回复并恢复选框。之前手动滚动过，仍需点「回到朗读位置」才会恢复跟随。各工作区的进度和队列保存在本次运行的内存中。若已在另一工作区播放，切回时会重新加载当前段并按原进度定位，在线语音可能再次请求该段。
 - **长文定位**　展开当前段查看文字，直接拖动进度条定位。点「停止」旁的 **…** 可前后跳 10 秒、切换段落或从头播放。剩余时间会随各段合成进度校正。
@@ -110,7 +122,7 @@ Windows 本地合成使用 System.Speech。请安装它能识别的对应语音�
 
 **读到一半中断，怎么接着听？**
 
-插件会从当前段最近的播放位置自动重试两次。如果面板提示「播放中断，请点继续」，等音频设备恢复后，在「朗读」面板点 **继续**。此时按 **Ctrl + Alt + R** 或点状态栏的「停止」会结束本次朗读并清除断点。
+播放器故障会从当前段最近的位置自动重试两次。仍然中断或缺少对应的 Windows 语音时，插件会保留本次进度和待播顺序。等语音服务恢复，或调整朗读语言和音色后，在「朗读」面板点 **继续**。换声时按最近记录的段内比例定位。按 **Ctrl + Alt + R** 或点「停止」会结束本次朗读并清除断点和队列。
 
 **遇到图片或临时切到 Windows 语音时怎么办？**
 
@@ -138,7 +150,7 @@ Orca 的插件设置中也能调整这几项。边框支持蓝、绿、黄、橙
 - 缺少 `click` 表示按钮未收到点击。`ignored: Orca is not the foreground window` 表示点击时 Orca 在后台。
 - `not in snapshot` 表示该回复已离开当前扫描范围，滚动到该行重试。
 - `empty` 或 `chars=0` 表示 Windows UI Automation 未读到文字。检查 `select` 事件可确认是否识别到选区。
-- 如果助手启动失败，请检查 `%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319\csc.exe` 和当前账户对 `%LOCALAPPDATA%\OrcaReadAloud\native` 的写入权限。
+- 如果助手启动失败，请检查 `%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319\csc.exe` 和当前账户对 `%LOCALAPPDATA%\OrcaReadAloud\native-v2` 的写入权限。
 
 </details>
 
@@ -146,7 +158,9 @@ Orca 的插件设置中也能调整这几项。边框支持蓝、绿、黄、橙
 
 插件以可信 Worker 运行，Node.js 和本地辅助程序使用当前 Windows 账户的权限。工作区事件用于区分各项目的播放位置，插件专属存储和设置用于保存偏好。可在「设置 → 插件」中停用。
 
-聊天回复和选区通过 Windows UI Automation 读取。「一键粘贴」在点击时调用 PowerShell 的 `Get-Clipboard`。Edge 在线模式会发送朗读内容，包括选区和自定义文字。分段音频存放在系统临时目录，完成或取消后清理。
+聊天回复和选区通过 Windows UI Automation 读取。「一键粘贴」在点击时调用 PowerShell 的 `Get-Clipboard`。Edge 在线模式会向微软发送朗读内容，包括选区和自定义文字。关键词查找只在内存中进行。
+
+新生成的分段音频位于 `%LOCALAPPDATA%\OrcaReadAloud\audio-v1`。音频不再使用后会在后台清理，暂停中仍需要的音频会保留。插件在启动时及持续运行每 24 小时检查一次，回收异常退出后遗留超过 24 小时的自有音频，以及超过 30 天未用的旧助手构建。当前构建和最近两份回退构建会保留。旧格式缓存不自动清理。
 
 ## English quick start
 
@@ -155,7 +169,7 @@ Read Aloud is an Orca plugin for 64-bit Windows. It reads completed AI responses
 Use Orca 1.4.248 or later with Git and .NET Framework 4.x. On first launch, the plugin builds two helpers locally from C# source.
 
 - **Plugin center** — Open **Settings → Plugins → All**, search for `s486tt-ship-it.read-aloud` and select **朗读** by `s486tt-ship-it`. Click **Install**, review the permissions and select **Install and enable**.
-- **Manual install** — Run `orca plugin install s486tt-ship-it/orca-read-aloud` in PowerShell and follow Orca’s approval prompt. Append `--ref v3.10.4` to pin that version or extract the [3.10.4 source ZIP](https://github.com/s486tt-ship-it/orca-read-aloud/archive/refs/tags/v3.10.4.zip). In **Settings → Plugins → Add plugin → From folder…**, select the folder containing `orca-plugin.json` and approve the installation.
+- **Manual install** — Run `orca plugin install s486tt-ship-it/orca-read-aloud` in PowerShell and follow Orca’s approval prompt. Append `--ref v3.11.0` to pin that version or extract the [3.11.0 source ZIP](https://github.com/s486tt-ship-it/orca-read-aloud/archive/refs/tags/v3.11.0.zip). In **Settings → Plugins → Add plugin → From folder…**, select the folder containing `orca-plugin.json` and approve the installation.
 
 After installation, check your voice settings and try playback.
 
@@ -164,6 +178,7 @@ After installation, check your voice settings and try playback.
 3. **Follow reading** outlines the spoken sentence in the original chat and scrolls to it when needed. It is on by default. Expand **Advanced** to pick a **Highlight color** or turn on **Fill highlight** for a translucent background. You can change either setting while playing or paused.
    Scroll up or down to browse while listening. Following stays paused across sentences, paragraphs and playback pauses until you click **Back to reading position**. This returns to the current sentence without changing audio progress. Each new reading uses your tracking setting.
 4. **Custom text** stays visible below the player. Type into the box or click **Paste**, then click **Read text**. Pasting replaces your draft.
+5. Press **Ctrl + Alt + P** to pause or resume. Open **…** to search within the current reading or jump to a segment number. Jumping while paused keeps playback paused.
 
 The panel and voice can use different languages. Pick from 63 Edge voices across 29 locales, including Mandarin, Cantonese, English and Japanese. Switching workspaces pauses playback. Returning resumes it unless you paused manually. If the chat view was rebuilt, the plugin checks the original reply before restoring the outline. If you scrolled away, select **Back to reading position** to resume following.
 
@@ -180,9 +195,12 @@ orca plugin validate .
 orca plugin test .
 orca plugin check .
 node native/check.mjs
+node native/check-storage.mjs
 ~~~
 
-手动构建可用 `./native/build.ps1 -OutputDir .orca/build`。运行时编译和手动构建共用 `native/targets.json`。运行时按源码和编译参数缓存到 `%LOCALAPPDATA%\OrcaReadAloud\native`，发布标签仅包含源码、文档及图片。
+回收验收使用独立测试目录、Python 3、本地合成替身和 Windows 静音播放器。如有需要，给测试进程设置 `READALOUD_PYTHON` 指向 python.exe。
+
+手动构建可用 `./native/build.ps1 -OutputDir .orca/build`。运行时编译和手动构建共用 `native/targets.json`。运行时按源码和编译参数缓存到 `%LOCALAPPDATA%\OrcaReadAloud\native-v2`，发布标签仅包含源码、文档及图片。
 
 开发时可运行 `node native/check-chat.mjs`，在屏幕外的 WebView2 样例对话中验证原文框选、滚动和窗口位置。此项测试使用 PowerToys 目录中的 WebView2 组件，或通过 `READALOUD_WEBVIEW2` 指定含 .NET Framework 版 `Microsoft.Web.WebView2.Core.dll` 和 x64 `WebView2Loader.dll` 的目录。使用插件无需安装 PowerToys。
 

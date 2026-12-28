@@ -7,17 +7,21 @@ export type Playback = {
   elapsed: number
   duration: number
   paused: boolean
+  interruption?: 'voice' | 'player'
   preview: string
   phrase?: string
   range?: { start: number; end: number }
   engine: Config['provider']
 }
+export type Match = { hit: number; total: number; segment: number; offset: number; preview: string }
 export type State = {
+  jobId?: number
   orcaLocale?: string
   syncSettings?: boolean
   syncError?: boolean
   playing: boolean
   canLocate: boolean
+  location?: 'manual' | 'locating' | 'located' | 'missing'
   fetching: boolean
   settingsError: boolean
   voiceStorageError: boolean
@@ -58,6 +62,8 @@ declare module 'orca' {
     'speech.configure': { input: Partial<Config>; output: State }
     'speech.start': { input: Source; output: State }
     'speech.control': { input: Control; output: State }
+    'speech.find': { input: { jobId: number; query: string; hit: number }; output: Match | null }
+    'speech.jump': { input: { jobId: number; segment: number; offset?: number }; output: State }
     'speech.stop': { output: State }
     'speech.clipboard': { output: { text: string } }
   }

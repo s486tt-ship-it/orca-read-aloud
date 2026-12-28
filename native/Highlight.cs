@@ -66,7 +66,29 @@ static partial class Reader {
             return mapped.Find(scope, body);
         }
     }
-    static volatile SelectionAnchor selected;
+    // A drag is pending only until the worker assigns it to a job. Paused
+    // workspaces retain their own range even when a later drag has the same text.
+    static volatile SelectionAnchor pendingSelection, selected;
+    static readonly Dictionary<int, SelectionAnchor> selections = new Dictionary<int, SelectionAnchor>();
+    static volatile int workspaceEpoch;
+
+    static void BindSelection(string line) {
+        var fields = line.Split(' ');
+        int id;
+        if (fields.Length < 2 || !Int32.TryParse(fields[1], out id) || id <= 0) return;
+        if (fields[0] == "RELEASE" && fields.Length == 2) {
+            selections.Remove(id);
+            if (follow.Id == id) {
+                selected = null;
+                mark = null;
+                markChanged.Set();
+            }
+        } else if (fields[0] == "BIND" && fields.Length == 3 && follow.Id == id &&
+                   pendingSelection != null && pendingSelection.Key == fields[2] && !selections.ContainsKey(id)) {
+            selected = selections[id] = pendingSelection;
+            pendingSelection = null;
+        }
+    }
     static volatile Mark mark;
     static volatile bool trackingFill = true; // Legacy workers never send FILL.
     static readonly AutoResetEvent markChanged = new AutoResetEvent(false);
@@ -516,6 +538,8 @@ static partial class Reader {
             var s = target != null && chatActive() ? current : null;
             var frame = tracker.Sample(s, target);
             highlight = frame;
+            string result = LocationResult(frame, Stopwatch.GetTimestamp());
+            if (result != null) Send(result);
             // Status changes only. Do not log speech text or its fingerprint.
             string state = target == null ? "idle" : s == null ? "inactive" :
                 frame == null ? "locating" : frame.Lines.Length == 0 ? "offscreen" : "located";
@@ -671,6 +695,52 @@ static partial class Reader {
         return follow.Return == null && follow.RowKey(mounted, "old") == "old";
     }
 
+    static bool CheckSelectionSessions() {
+        var first = new SelectionAnchor { Chat = "same" };
+        var second = new SelectionAnchor { Chat = "same" };
+        HandleCommand("SESSION 31 0");
+        pendingSelection = first;
+        HandleCommand("BIND 31 " + first.Key);
+        HandleCommand("SESSION 32 0");
+        if (selected != null) return false;
+        pendingSelection = second;
+        HandleCommand("BIND 31 " + second.Key);
+        HandleCommand("BIND 32 " + first.Key);
+        if (selected != null) return false;
+        HandleCommand("BIND 32 " + second.Key);
+        if (selected != second || pendingSelection != null) return false;
+        HandleCommand("SESSION 31 0");
+        if (selected != first) return false;
+        HandleCommand("RELEASE 32");
+        if (selected != first) return false;
+        HandleCommand("RELEASE 31");
+        HandleCommand("SESSION 32 0");
+        return selected == null && selections.Count == 0;
+    }
+
+    static bool CheckLocation() {
+        current = new Snapshot { Chat = "sample" };
+        HandleCommand("SESSION 17 1");
+        HandleCommand("MARK key 0 1");
+        HandleCommand("REVEAL 16 1");
+        if (!follow.Detached || pendingLocation != null) return false;
+        HandleCommand("REVEAL 17 1");
+        var frame = new HighlightFrame { Chat = current.Chat, Clip = current.Clip, Target = mark,
+            Lines = new[] { new Rectangle(1, 1, 10, 15) } };
+        HandleCommand("REVEAL 17 2");
+        if (LocationResult(frame, 0) != null || LocationResult(null, Int64.MaxValue) != "MISSING 17 2" ||
+            !follow.Detached || LocationResult(frame, 0) != null) return false;
+        HandleCommand("REVEAL 17 3");
+        frame.Target = mark;
+        if (LocationResult(frame, 0) != "LOCATED 17 3" || follow.Detached) return false;
+        HandleCommand("REVEAL 17 4");
+        follow.Detached = true;
+        if (LocationResult(null, Int64.MaxValue) != null || !follow.Detached) return false;
+        HandleCommand("MARK -");
+        current = null;
+        return true;
+    }
+
     static bool CheckHighlight() {
         var sample = Mark.Parse("MARK @sample 3 7");
         if (sample == null || sample.Start != 3 || sample.End != 7 || sample.Source != "@sample" ||
@@ -695,7 +765,7 @@ static partial class Reader {
         if (!follow.Detached) return false;
         HandleCommand("SESSION 8 0");
         if (follow.Detached || follow.Id != 8 || mark != null) return false;
-        if (!CheckWorkspaceReturn()) return false;
+        if (!CheckWorkspaceReturn() || !CheckLocation() || !CheckSelectionSessions()) return false;
         var lines = VisibleLines(new[] { new Rect(-10, 2, 40, 20), new Rect(30, 2, 50, 20),
             new Rect(10, 47, 1, 1), new Rect(20, 0, 80, 1),
             new Rect(10, 30, 140, 18), new Rect(0, 80, 100, 18) }, new Rect(0, 0, 120, 48));

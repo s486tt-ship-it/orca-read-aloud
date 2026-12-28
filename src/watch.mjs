@@ -70,7 +70,25 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
   // A job survives pauses, empty ranges, tracking settings and workspace switches.
   // The same reply read again is a different job. Never retain its text here.
   const sessions = new WeakMap()
-  let session, nextSession = 0
+  let session, nextSession = 0, workspaceEpoch = 0
+  let notify, location, receipt, locationTimer, nextReveal = 0
+  function clearLocation(value = undefined) {
+    clearTimeout(locationTimer)
+    receipt = undefined
+    location = value
+  }
+  function finishLocation(value) {
+    clearLocation(value)
+    if (value === 'located') {
+      session.detached = false
+      locationTimer = setTimeout(() => { clearLocation(); notify?.() }, 2200)
+    }
+    notify?.()
+  }
+  function requestLocation() {
+    receipt = String(++nextReveal)
+    send('REVEAL ' + session.id + ' ' + receipt)
+  }
   function sendSession() {
     if (!session) return
     send('SESSION ' + session.id + ' ' + Number(session.detached))
@@ -105,17 +123,25 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
     child.on('error', () => onChange('朗读助手启动失败'))
     child.stdin.on('error', () => {})
     const lines = createInterface({ input: child.stdout })
+    if (workspaceEpoch) send('WORKSPACE ' + workspaceEpoch)
     send('AUTO ' + Number(enabled))
     send('SELECT ' + Number(selection))
     send('PLAY ' + playing)
     send('FILL ' + Number(trackingFill))
     sendSession()
     if (mark) send(mark)
+    const launched = child
     lines.on('line', line => {
-      if (closed) return
-      const [event, id, status, key] = line.split(' ')
-      if (event === 'DETACHED' || event === 'FOLLOWING') {
-        if (session && session.id === id) session.detached = event === 'DETACHED'
+      if (closed || child !== launched) return
+      const [event, id, status, key, epoch] = line.split(' ')
+      if (event === 'SELECT' && epoch !== undefined && epoch !== String(workspaceEpoch)) return
+      if (event === 'DETACHED') {
+        if (session?.id !== id || !session) return
+        session.detached = true
+        finishLocation('manual')
+      } else if (event === 'LOCATED' || event === 'MISSING') {
+        if (!session || session.id !== id || !receipt || receipt !== status) return
+        finishLocation(event === 'LOCATED' ? 'located' : 'missing')
       } else if (event === 'SCAN') {
         failures = 0
         if (id === '-' || (lastChat && lastChat !== id)) {
@@ -159,6 +185,7 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
     child.on('close', () => {
       settleLatest()
       if (closed) return
+      if (receipt) finishLocation('missing')
       onChange('正在重新连接聊天窗口')
       retry = setTimeout(launch, Math.min(30000, 1000 * 2 ** Math.min(5, failures++)))
     })
@@ -166,12 +193,20 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
   launch()
   return {
     playing(id) { playing = id || ''; send('PLAY ' + playing) },
-    highlight(source, range, color = '', original = '', job = undefined) {
-      if (job && !sessions.has(job)) sessions.set(job, { id: String(++nextSession), detached: false })
+    release(job) {
+      const ended = sessions.get(job)
+      if (ended?.selection) send('RELEASE ' + ended.id)
+      sessions.delete(job)
+    },
+    highlight(source, range, color = '', original = '', job = undefined, anchor = undefined) {
+      const fresh = job && !sessions.has(job)
+      if (fresh) sessions.set(job, { id: String(++nextSession), detached: false, selection: anchor })
       const active = job && sessions.get(job)
       if (active !== session) {
+        clearLocation()
         session = active
         sendSession()
+        if (fresh && active.selection) send('BIND ' + active.id + ' ' + active.selection)
         if (active) mark = ''
       }
       const tint = /^#[0-9a-f]{6}$/i.test(color) ? ' ' + color : ''
@@ -184,12 +219,22 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
       if (mark === next) return
       mark = next
       send(mark || 'MARK -')
+      if (!mark) clearLocation()
+      else if (receipt) requestLocation()
+      else if (location === 'located') clearLocation()
     },
+    location() { return mark && session ? location ?? (session.detached ? 'manual' : undefined) : undefined },
+    onLocation(callback) { notify = callback },
     reveal() {
-      if (!closed && mark) {
-        if (session) session.detached = false
-        send('REVEAL')
-      }
+      if (closed || !mark) return
+      if (!session) return send('REVEAL')
+      clearLocation('locating')
+      requestLocation()
+      locationTimer = setTimeout(() => {
+        send('CANCEL ' + session.id + ' ' + receipt)
+        finishLocation('missing')
+      }, 4000)
+      notify?.()
     },
     setTrackingFill(value) {
       if (trackingFill === value) return
@@ -209,6 +254,7 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
     resetWorkspace() {
       // Only a host workspace event parks a job. A SCAN change alone may
       // be a different conversation containing a copy of the same answer.
+      send('WORKSPACE ' + ++workspaceEpoch)
       if (session) session.returning = true
       lastChat = manualKey = requestedAuto = undefined
       settleLatest()
@@ -235,6 +281,7 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
     },
     close() {
       closed = true
+      clearLocation()
       clearTimeout(retry)
       settleLatest()
       child.stdin.end()

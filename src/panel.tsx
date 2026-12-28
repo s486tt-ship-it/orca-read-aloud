@@ -1,8 +1,8 @@
 import {
-  atom, Badge, Box, Button, Collapsible, env, Grid, Heading, IconButton, plugin, RadioGroup, read, Row, Select,
+  atom, Badge, Box, Button, Collapsible, env, Grid, Heading, IconButton, Input, plugin, RadioGroup, read, Row, Select,
   Separator, set, Slider, Spinner, Stack, Switch, Text, Textarea, type PanelContext
 } from 'orca'
-import { initial, type Control, type State } from './protocol'
+import { initial, type Control, type Match, type State } from './protocol'
 import { ARRIVALS, MODES, RATES, TRACKING_COLORS } from './settings'
 import { interfaceLanguages, languageLabel, languages, resolveLanguage, speechOptions, voiceLabel } from './languages'
 import { interfaceLocale, translator } from './messages'
@@ -24,6 +24,10 @@ let editRevision = 0
 function accept(value: State) {
   if (value.revision < read(state).revision) return
   if (value.config.volume) previousVolume = value.config.volume
+  if (value.jobId !== read(state).jobId) {
+    resetSearch()
+    set(paragraph, '')
+  }
   if (!value.playback && read(state).playback) {
     set(expanded, false)
     set(navigation, false)
@@ -86,7 +90,79 @@ export function setup(ctx: PanelContext): void {
   void send(plugin.request('speech.get', { locale: env.locale }))
 }
 
-function Transport({ playback, fetching, playing, canLocate, config, orcaLocale }: State) {
+const keyword = atom('')
+const paragraph = atom('')
+const match = atom<Match | null>(null)
+const searchHint = atom('')
+let searchRevision = 0
+function resetSearch(value = '') {
+  searchRevision++
+  set(keyword, value)
+  set(match, null)
+  set(searchHint, '')
+}
+function JumpControls({ jobId, count, t }: { jobId: number; count: number; t: ReturnType<typeof translator> }) {
+  const result = read(match)
+  const hint = read(searchHint)
+  const limits = '1–' + count
+  async function find(value: string, hit = 0) {
+    const token = ++searchRevision
+    const query = value.trim()
+    if (!query) {
+      set(match, null)
+      return set(searchHint, '请输入关键词')
+    }
+    try {
+      const found = await plugin.request('speech.find', { jobId, query, hit })
+      if (token !== searchRevision || read(state).jobId !== jobId) return
+      set(match, found)
+      set(searchHint, found ? '' : '未找到匹配')
+    } catch {
+      if (token === searchRevision) set(searchHint, '朗读服务暂时不可用')
+    }
+  }
+  function jump(segment: number, offset = 0) {
+    searchRevision++
+    set(searchHint, '')
+    return send(plugin.request('speech.jump', { jobId, segment, offset }))
+  }
+  function goTo(value: string) {
+    const number = Number(value.trim())
+    if (!/^\d+$/.test(value.trim()) || number < 1 || number > count) {
+      searchRevision++
+      return set(searchHint, '请输入段号')
+    }
+    void jump(number)
+  }
+  return (
+    <Stack gap="xs">
+      <Grid columns={2} gap="xs">
+        <Input type="search" label={t('关键词')} labelHidden placeholder={t('关键词')} value={read(keyword)}
+          maxLength={220} onChange={resetSearch} onSubmit={value => void find(value)} />
+        <Button size="sm" variant="outline" icon="search" onPress={() => void find(read(keyword))}>{t('查找')}</Button>
+      </Grid>
+      {result && <Stack gap="xs">
+        <Text size="xs">{result.preview}</Text>
+        <Row gap="xs" justify="between" wrap>
+          <Text size="xs">{result.hit + 1} / {result.total} · {t('段号')} {result.segment}</Text>
+          <Button size="xs" variant="ghost" disabled={!result.hit}
+            onPress={() => void find(read(keyword), result.hit - 1)}>{t('上一处')}</Button>
+          <Button size="xs" variant="ghost" disabled={result.hit + 1 >= result.total}
+            onPress={() => void find(read(keyword), result.hit + 1)}>{t('下一处')}</Button>
+          <Button size="sm" variant="outline" onPress={() => void jump(result.segment, result.offset)}>{t('跳到这里')}</Button>
+        </Row>
+      </Stack>}
+      <Grid columns={2} gap="xs">
+        <Input label={t('段号')} labelHidden placeholder={t('段号') + ' ' + limits} value={read(paragraph)}
+          onChange={value => { set(paragraph, value); set(searchHint, '') }} onSubmit={goTo} />
+        <Button size="sm" variant="outline" onPress={() => goTo(read(paragraph))}>{t('跳转')}</Button>
+      </Grid>
+      {hint && <Text tone="warning" size="xs">{t(hint)}{hint === '请输入段号' ? ' ' + limits : ''}</Text>}
+    </Stack>
+  )
+}
+
+function Transport({ jobId, playback, fetching, playing, canLocate, location, config, orcaLocale }: State) {
   const locale = orcaLocale || env.locale || 'zh-CN'
   const t = translator(config.uiLanguage, locale)
   if (!playing && !fetching) return (
@@ -110,7 +186,8 @@ function Transport({ playback, fetching, playing, canLocate, config, orcaLocale 
         <Text weight="semibold">{engine === 'edge' ? voiceLabel(voice, ui).split(' · ')[0] + ' · Edge' : 'Windows · ' + languageLabel(language, ui)}</Text>
         <Text size="xs" muted>{index + 1} / {count}</Text>
       </Row>
-      {engine === 'local' && config.provider === 'edge' && !config.offlineOnly &&
+      {playback.interruption === 'voice' && <Text tone="warning" size="xs">{t('缺少对应的 Windows 语音')} · {t('进度已保留')}</Text>}
+      {engine === 'local' && !playback.interruption && config.provider === 'edge' && !config.offlineOnly &&
         <Button size="sm" variant="outline" icon="refresh" onPress={() => void control('retryOnline')}>{t('重试在线语音')}</Button>}
       <Row justify="between" gap="xs">
         <Text size="sm" truncate={!showMore}>{playback.preview}</Text>
@@ -126,13 +203,16 @@ function Transport({ playback, fetching, playing, canLocate, config, orcaLocale 
         <Text muted size="xs">{t('约剩')} {clock(duration - elapsed)}</Text>
       </Row>
       <Row gap="sm" justify="center" align="center" wrap>
-        <Button variant="solid" tone="accent" icon={paused ? 'play' : 'pause'} onPress={() => void control(paused ? 'resume' : 'pause')}>{t(paused ? '继续' : '暂停')}</Button>
+        <Button variant="solid" tone="accent" tooltip="Ctrl+Alt+P" icon={paused ? 'play' : 'pause'} onPress={() => void control(paused ? 'resume' : 'pause')}>{t(paused ? '继续' : '暂停')}</Button>
         {stop}
         <IconButton label={t('更多播放控制')} tooltip={t('更多播放控制')} icon={showNavigation ? 'collapse' : 'more'}
           variant="ghost" onPress={() => set(navigation, !showNavigation)} />
       </Row>
       {canLocate && config.tracking && <Button size="sm" variant="outline" tone="accent" icon="search"
         onPress={() => void control('reveal')}>{t('回到朗读位置')}</Button>}
+      {canLocate && location && <Text size="xs" tone={location === 'missing' ? 'warning' : undefined}>
+        {t({ manual: '手动浏览', locating: '定位中…', located: '已回到原文', missing: '找不到原文' }[location])}
+      </Text>}
       {showNavigation && <Stack gap="xs">
         <Grid columns={2} gap="xs">
           <Button variant="ghost" size="sm" disabled={!index} onPress={() => void control('previous')}>{t('上一段')}</Button>
@@ -143,6 +223,7 @@ function Transport({ playback, fetching, playing, canLocate, config, orcaLocale 
           <IconButton label={t('从头播放')} size="sm" icon="refresh" variant="ghost" onPress={() => void control('restart')} />
           <Button variant="ghost" size="sm" onPress={() => void control('skip', 10)}>+10 {t('秒')}</Button>
         </Row>
+        {jobId !== undefined && <JumpControls jobId={jobId} count={count} t={t} />}
       </Stack>}
     </Stack>
   )
@@ -240,7 +321,8 @@ export default function Panel() {
   const connectionWarning = ['正在重新连接聊天窗口', '聊天窗口暂时不可用'].includes(connection)
   const paused = playback?.paused
   let status = message
-  if (paused && message !== '播放中断，请点继续') status = '已暂停'
+  if (playback?.interruption) status = '播放中断，请点继续'
+  else if (paused && message !== '播放中断，请点继续') status = '已暂停'
   else if (message === '切换项目，朗读已暂停') status = '进度已保留'
   else if (playback && (message === 'Edge 在线语音' || message === 'Windows 本地语音')) status = '正在朗读'
   const muted = config.volume === 0

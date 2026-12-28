@@ -4,7 +4,7 @@
     "references": ["WPF/UIAutomationClient.dll", "WPF/UIAutomationTypes.dll", "WPF/WindowsBase.dll", "System.Windows.Forms.dll", "System.Drawing.dll"]
   },
   "AudioGain": {
-    "sources": ["AudioGain.cs", "Player.cs"],
+    "sources": ["AudioGain.cs", "Player.cs", "Storage.cs"],
     "references": ["WPF/System.Speech.dll"]
   }
 }

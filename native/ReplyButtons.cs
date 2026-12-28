@@ -344,7 +344,8 @@ static partial class Reader {
     }
     // The user selected text in the chat document with Ctrl + left drag. Chromium exposes
     // the selection through the document's TextPattern; keep only a range that lies in the chat pane.
-    static string ReadSelection(out string answerId) {
+    static string ReadSelection(out string answerId, out SelectionAnchor captured) {
+        captured = null;
         answerId = "-";
         var snap = current;
         if(snap == null || snap.Clip.IsEmpty) return "";
@@ -381,7 +382,7 @@ static partial class Reader {
                         } catch(Exception) { }
                     }
                     answerId = id;
-                    selected = anchor;
+                    captured = anchor;
                     return text.Trim();
                 }
             }
@@ -391,6 +392,7 @@ static partial class Reader {
     // Poll Ctrl + left drag in the chat pane; on release read the selection and hand it to the worker.
     static void SelectionWatch() {
         bool down = false, ctrl = false, moved = false, inChat = false;
+        int epoch = 0;
         POINT start = new POINT();
         while(running) {
             try {
@@ -405,6 +407,7 @@ static partial class Reader {
                 GetCursorPos(out point);
                 if(!down) {
                     if(pressed) {
+                        epoch = workspaceEpoch;
                         down = true;
                         ctrl = ctrlDown;
                         moved = false;
@@ -423,13 +426,18 @@ static partial class Reader {
                         if(GetForegroundWindow() == host && !IsIconic(host)) {
                             string id = "-";
                             string text = "";
+                            SelectionAnchor captured = null;
                             for(int attempt = 0; attempt < 3 && text.Length == 0; ++attempt) {
                                 if(attempt > 0) Thread.Sleep(60);
-                                text = ReadSelection(out id);
+                                text = ReadSelection(out id, out captured);
                             }
-                            if(text.Length > 0) {
-                                Log("select " + id + " chars=" + text.Length);
-                                Send("SELECT " + id + " " + Convert.ToBase64String(Encoding.UTF8.GetBytes(text)) + " " + selected.Key);
+                            if(text.Length > 0 && captured != null) {
+                                lock (locationGate) {
+                                    if (epoch != workspaceEpoch || !selection) continue;
+                                    pendingSelection = captured;
+                                    Log("select " + id + " chars=" + text.Length);
+                                    Send("SELECT " + id + " " + Convert.ToBase64String(Encoding.UTF8.GetBytes(text)) + " " + captured.Key + " " + epoch);
+                                }
                             } else {
                                 Log("select empty");
                             }
@@ -451,14 +459,51 @@ static partial class Reader {
     static volatile bool selection = true;
     static string latestRequest;
     static void Send(string message) { Console.WriteLine(message); Console.Out.Flush(); }
+    static readonly object locationGate = new object();
+    static string pendingLocation;
+    static long locateUntil;
+    static bool previouslyDetached;
+
+    static void CancelLocation() {
+        if (pendingLocation != null && previouslyDetached) follow.Detached = true;
+        pendingLocation = null;
+    }
+    // A command is an intent. Only a fresh, stable frame of that exact target
+    // can acknowledge it. A manual scroll takes precedence over either result.
+    static string LocationResult(HighlightFrame frame, long now) {
+        lock (locationGate) {
+            if (pendingLocation == null) return null;
+            if (follow.Detached) { pendingLocation = null; return null; }
+            bool visible = frame != null && frame.Lines.Length > 0 && frame.Current(current, mark);
+            if (!visible && now < locateUntil) return null;
+            string result = (visible ? "LOCATED " : "MISSING ") + pendingLocation;
+            if (!visible) CancelLocation();
+            pendingLocation = null;
+            return result;
+        }
+    }
     static void HandleCommand(string line) {
+        lock (locationGate) ApplyCommand(line);
+    }
+    static void ApplyCommand(string line) {
         if(line.StartsWith("PLAY ")) playing = line.Substring(5);
+        if (line.StartsWith("WORKSPACE ")) {
+            int epoch;
+            if (Int32.TryParse(line.Substring(10), out epoch) && epoch > workspaceEpoch) {
+                workspaceEpoch = epoch;
+                pendingSelection = null;
+            }
+        }
+        if (line.StartsWith("BIND ") || line.StartsWith("RELEASE ")) BindSelection(line);
         if(line.StartsWith("SESSION ")) {
             var fields = line.Split(' ');
             int id;
             if (fields.Length == 3 && Int32.TryParse(fields[1], out id) && id > 0 &&
                 (fields[2] == "0" || fields[2] == "1")) {
+                CancelLocation();
                 mark = null;
+                SelectionAnchor anchor;
+                selected = selections.TryGetValue(id, out anchor) ? anchor : null;
                 follow = new FollowSession(id, fields[2] == "1" || (follow.Id == id && follow.Detached));
                 markChanged.Set();
             }
@@ -467,13 +512,24 @@ static partial class Reader {
             follow = new FollowSession(follow.Id, follow.Detached, null, new WorkspaceReturn(current));
         }
         if(line.StartsWith("MARK ")) {
+            CancelLocation();
             mark = Mark.Parse(line);
             markChanged.Set();
         }
-        if(line == "REVEAL" && mark != null) {
+        if (pendingLocation != null && line == "CANCEL " + pendingLocation) CancelLocation();
+        if ((line == "REVEAL" || line.StartsWith("REVEAL ")) && mark != null) {
+            if (line != "REVEAL") {
+                int serial;
+                string[] fields = line.Split(' ');
+                if (fields.Length != 3 || follow.Id <= 0 || fields[1] != follow.Id.ToString() ||
+                    !Int32.TryParse(fields[2], out serial) || serial <= 0) return;
+                CancelLocation();
+                previouslyDetached = follow.Detached;
+                pendingLocation = fields[1] + " " + fields[2];
+                locateUntil = Stopwatch.GetTimestamp() + Stopwatch.Frequency * 3;
+            }
             mark = mark.Revisit();
             follow = follow.Resume();
-            if (follow.Id > 0) Send("FOLLOWING " + follow.Id);
             markChanged.Set();
             Log("tracking reveal");
         }
@@ -481,7 +537,10 @@ static partial class Reader {
         if(line == "FILL 0" || line == "FILL 1") trackingFill = line == "FILL 1";
         if(line.StartsWith("READ ")) Interlocked.Exchange(ref request, line.Substring(5));
         if(line == "AUTO 1" || line == "AUTO 0") automatic = line == "AUTO 1";
-        if(line.StartsWith("SELECT ")) selection = line == "SELECT 1";
+        if(line.StartsWith("SELECT ")) {
+            selection = line == "SELECT 1";
+            if (!selection) pendingSelection = null;
+        }
         if(line.StartsWith("LATEST ")) Interlocked.Exchange(ref latestRequest, line.Substring(7));
     }
     static void Input() {

@@ -23,6 +23,8 @@ export function localizeManifest(source, locale) {
   panels.find(item => item.id === 'read-aloud').title = name
   const commandTitle = t('朗读上一条回复') + ' / ' + t('停止')
   commands.find(item => item.id === 'toggle').title = commandTitle
+  const pause = commands.find(item => item.id === 'pauseResume')
+  if (pause) pause.title = t('暂停 / 继续朗读')
   if (manifest.cover) manifest.cover.alt = 'Orca ' + name + ' · Ctrl+Alt+R ' + commandTitle
   const bar = statusBarItems.find(item => item.id === 'reader')
   bar.text = name
