@@ -1,4 +1,4 @@
-// Optional UI Automation integration test. No Orca window, screenshots or real chat data.
+// Optional UI Automation integration test. 只操作离屏样例，按需导出样例图和窗口采样。
 import { execFileSync } from 'node:child_process'
 import { copyFile, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -19,9 +19,10 @@ try {
     '/reference:' + core, ...target.references.map(file => '/reference:' + join(framework, file)),
     ...target.sources.map(file => join(source, file)), join(source, 'CheckChat.cs')
   ], options)
-  execFileSync(join(root, 'CheckChat.exe'), [], options)
-  execFileSync(join(root, 'CheckChat.exe'), ['--long'], options)
-  execFileSync(join(root, 'CheckChat.exe'), ['--follow'], options)
+  const modes = process.env.READALOUD_FLICKER_ONLY ? [['--flicker']] : [[], ['--long'], ['--flicker'], ['--follow']]
+  for (const mode of modes) execFileSync(join(root, 'CheckChat.exe'), mode, {
+    ...options, timeout: mode.includes('--follow') ? 60000 : options.timeout
+  })
 } finally {
   await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 })
 }

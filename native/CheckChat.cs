@@ -1,6 +1,8 @@
 // Separate test entry point, never included in ReplyButtons.exe. Only the
 // offscreen WebView2 fixture below is passed to the production scanner.
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -234,6 +236,137 @@ static partial class Reader {
         }
         Console.WriteLine("PASS  explicit return to an unmounted reply with an empty or reused slot");
     }
+
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    static Rectangle WindowBounds() {
+        if (overlay == null || !IsWindowVisible(overlay.Handle)) return Rectangle.Empty;
+        Rectangle edges;
+        Require(GetWindowRect(overlay.Handle, out edges), "Missing highlight window");
+        return Rectangle.FromLTRB(edges.Left, edges.Top, edges.Width, edges.Height);
+    }
+    static int paints;
+    static bool measuring;
+    static Bitmap firstLayer;
+    static partial void LayerUpdated(Bitmap bitmap) {
+        if (measuring && ++paints == 1) firstLayer = (Bitmap)bitmap.Clone();
+    }
+    static Rectangle Present(HighlightFrame frame, bool valid) {
+        DrawHighlight(valid ? frame.Lines : null, valid ? frame.Target.Tint : Color.Empty);
+        var bounds = WindowBounds();
+        if (!bounds.IsEmpty)
+            Require(valid && frame.Lines.Aggregate(Rectangle.Union) == bounds, "Stale highlight window");
+        return bounds;
+    }
+
+    // 首次亮起后才计时。跟踪线程、重扫和绘制分别按生产间隔运行。
+    // 记录窗口实际显隐与外框，隐藏时不将空矩形计作位移。
+    static async Task CheckFlicker(CoreWebView2 web) {
+        await web.ExecuteScriptAsync(@"const p=document.createElement('p');p.style.width='275px';
+            p.textContent='这个固定长句用于连续观察选框定位，包含不同宽度的 English words and symbols 🟢。'.repeat(350);
+            p.insertAdjacentHTML('beforeend','<br><span id=probe>中间检验定位。</span><span id=subsequent>后一句。</span>');
+            const article=document.querySelector('article');article.insertBefore(p,article.querySelector('button'));chat.scrollTop=chat.scrollHeight");
+        await Task.Delay(250);
+        current = await Task.Run(() => Scan(host));
+        Require(current.Answers.Count == 1, "Missing flicker sample reply");
+        var row = current.Latest;
+        replyText = await Task.Run(() => row.Read());
+        int start = replyText.IndexOf("中间检验定位。", StringComparison.Ordinal);
+        int next = replyText.LastIndexOf("后一句。", StringComparison.Ordinal);
+        Require(start >= 0 && next > start, "Missing flicker sample sentence");
+        HandleCommand("SESSION 77 0");
+        SetRange(row.Key, start, "中间检验定位。".Length, "#348BFF");
+        HandleCommand("REVEAL");
+        measuring = true;
+        running = true;
+        var producer = Task.Run(async () => {
+            while (running) {
+                current = Scan(host);
+                await Task.Delay(175);
+            }
+        });
+        var trackerThread = Task.Run(new Action(TrackHighlight));
+        var samples = new List<string> { "ms,shown,ageMs,x,y,width,height,paints,phase" };
+        int hidden = 0, gaps = 0, moved = 0, expired = 0, mismatch = 0, missing = 0, phase = 0;
+        bool shifted = false, returned = false, wasVisible = false;
+        Rectangle home = Rectangle.Empty, last = Rectangle.Empty;
+        HighlightFrame displayed = null;
+        var clock = Stopwatch.StartNew();
+        try {
+            while (home.IsEmpty || clock.ElapsedMilliseconds < 5000) {
+                Require(clock.ElapsedMilliseconds < 9000, "Highlight never became visible");
+                if (!home.IsEmpty && phase == 0 && clock.ElapsedMilliseconds >= 1700) {
+                    await web.ExecuteScriptAsync("window.flickerScroll=chat.scrollTop;chat.scrollTop=flickerScroll-1");
+                    phase = 1;
+                } else if (phase == 1 && clock.ElapsedMilliseconds >= 3250) {
+                    await web.ExecuteScriptAsync("chat.scrollTop=window.flickerScroll");
+                    phase = 2;
+                }
+                var frame = highlight;
+                bool valid = frame != null && frame.Current(current, mark);
+                long age = frame == null ? -1 : (Stopwatch.GetTimestamp() - frame.Measured) * 1000 / Stopwatch.Frequency;
+                var now = Present(frame, valid);
+                bool shown = !now.IsEmpty;
+                if (home.IsEmpty && shown) {
+                    home = now;
+                    clock.Restart();
+                }
+                if (!home.IsEmpty) {
+                    if (frame == null) missing++;
+                    else if (!valid && age >= 200) expired++;
+                    else if (!valid) mismatch++;
+                    if (!shown) {
+                        hidden++;
+                        if (wasVisible) gaps++;
+                    } else {
+                        if (!last.IsEmpty && now != last) moved++;
+                        last = now;
+                        displayed = frame;
+                        if (phase == 1 && now.X == home.X && now.Y == home.Y + 1 && now.Size == home.Size) shifted = true;
+                        if (phase == 2 && shifted && now == home) returned = true;
+                    }
+                    wasVisible = shown;
+                    samples.Add(String.Join(",", clock.ElapsedMilliseconds, shown ? 1 : 0, age,
+                        now.X, now.Y, now.Width, now.Height, paints, phase));
+                }
+                await Task.Delay(75);
+            }
+            int count = samples.Count - 1;
+            Console.WriteLine("FLICKER ms={0} samples={1} hidden={2} gaps={3} expired={4} missing={5} moves={6} paints={7} shifted={8} returned={9} mismatch={10}",
+                clock.ElapsedMilliseconds, count, hidden, gaps, expired, missing, moved, paints, shifted, returned, mismatch);
+            var sampleLog = Environment.GetEnvironmentVariable("READALOUD_FLICKER_LOG");
+            if (!String.IsNullOrEmpty(sampleLog)) {
+                File.WriteAllLines(sampleLog, samples);
+                firstLayer.Save(sampleLog + ".png", System.Drawing.Imaging.ImageFormat.Png);
+                using (var stream = File.Create(sampleLog + ".view.png"))
+                    await web.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, stream);
+            }
+            Require(count >= 30 && hidden == 0 && expired == 0 && moved == 2 && paints == 3 && shifted && returned,
+                "Outline was not continuously visible through a one-pixel roundtrip");
+            Require(firstLayer.GetPixel(home.Width / 2, 1).A > 120, "Missing border pixels");
+            await CheckBounds(web, home, "probe");
+            SetRange(row.Key, next, "后一句。".Length, "#348BFF");
+            Require(!displayed.Current(current, mark), "Old cue survived a sentence change");
+            var nextBox = Rectangle.Empty;
+            clock.Restart();
+            while (nextBox.IsEmpty && clock.ElapsedMilliseconds < 2500) {
+                await Task.Delay(75);
+                var frame = highlight;
+                nextBox = Present(frame, frame != null && frame.Current(current, mark));
+                if (!nextBox.IsEmpty) displayed = frame;
+            }
+            Require(!nextBox.IsEmpty && nextBox != home, "Next sentence was not shown");
+            await CheckBounds(web, nextBox, "subsequent");
+            Console.WriteLine("PASS  next cue in {0}ms", clock.ElapsedMilliseconds);
+            HandleCommand("SESSION 78 0");
+            Require(Present(displayed, displayed.Current(current, mark)).IsEmpty, "Old outline survived a session change");
+        } finally {
+            running = false;
+            measuring = false;
+            if (firstLayer != null) firstLayer.Dispose();
+            if (overlay != null) overlay.Dispose();
+        }
+        await Task.WhenAll(producer, trackerThread);
+    }
     static async Task Gesture(CoreWebView2 web, string destination) {
         // Simulate the input signal, not the viewport. Observe the real UIA
         // scroll percentage before and after the WebView moves its contents.
@@ -355,7 +488,14 @@ static partial class Reader {
         await CheckBounds(web, await CheckCurrent(), "selectedEnd");
 
         var first = selected;
-        await web.ExecuteScriptAsync("chat.scrollTop=chat.scrollHeight;window.getSelection().selectAllChildren(document.getElementById('next'))");
+        // 底部还有 500px 留白，直接滚到底会把第二个选区移出可见范围。
+        Require(await web.ExecuteScriptAsync(@"(() => {
+            const target = document.getElementById('next');
+            target.scrollIntoView({block:'center'});
+            window.getSelection().selectAllChildren(target);
+            const rect = target.getBoundingClientRect(), pane = chat.getBoundingClientRect();
+            return rect.top >= pane.top && rect.bottom <= pane.bottom;
+        })()") == "true", "Second selection outside the sample viewport");
         await Task.Delay(250);
         current = await Task.Run(() => Scan(host));
         var secondText = await CaptureSelection(9);
@@ -410,6 +550,10 @@ static partial class Reader {
         chatActive = () => true;
         scrollInput = (snap, changed) => false;
         HandleCommand("FILL 0");
+        if (args.Contains("--flicker")) {
+            await CheckFlicker(web);
+            return;
+        }
         if (args.Contains("--long") || args.Contains("--follow")) {
             if (args.Contains("--long")) await CheckLongReply(web);
             else await CheckFollow(web);

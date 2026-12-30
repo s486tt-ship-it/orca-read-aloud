@@ -1,5 +1,15 @@
 # 朗读插件进度
 
+## 当前句选框闪烁 · 2026-12-30 本地开发版
+
+核对独立副本 `.orca/trial-fc793b3`，开工时 3.11.0 正在运行，播放、取文、排队和挂起均为空。与基线 `a62a902` 仅文档不同。未加载、推送或发布。
+
+- 同一长回复末尾显示选框后，修前 5.093 秒内 47 次采样有 37 次隐藏，分成 4 段。修后 5.121 秒内 59 次均可见。两组都测到纵坐标 294 → 295 → 294。最终全量复跑 5.046 秒内 61 次均可见，换句和切会话通过。
+- 类型、清单、主目录 202 项测试、19 个组件场景、两个助手重建、隔离静音和回收、聊天全量通过。独立源码副本 110 项测试与 19 个场景通过，两轮静音各通过 14 组并复用两个助手。详见[开发记录](docs/记录.md)。
+- 复验用 `node native/check-chat.mjs`。仅测闪烁可给该进程设置 `READALOUD_FLICKER_ONLY=1`，用 `READALOUD_FLICKER_LOG` 指定新 CSV 绝对路径，附带导出首帧位图和样例底图。原始数据和 Orca 浏览器截图在 `D:\Orca Bot\read-aloud\.orca\qa-flicker\round2`，包括 `before.csv`、`after.csv`、`final.csv`、`baseline.png`、`candidate.png`、`manual-paused.png`、`returned.png` 和 `stopped.png`，均不入库。
+- 复用本机点击样例时，在根目录临时 PowerShell 进程执行 `$env:LOCALAPPDATA=(Resolve-Path .orca\qa-flicker\round2\cache).Path`、`$env:TEMP=$env:TMP=$env:LOCALAPPDATA`、`node .orca\qa-flicker\round2\runner.mjs`。Orca 后台页打开 `http://127.0.0.1:38476/`。上半部回看对照，下半部点静音朗读、暂停、模拟手动浏览，等已脱离后点继续、回到朗读位置，等已复核后点停止。页面向本机 `/exit` 发 POST 可退出服务。本次页面和进程已关闭。
+- 仅验证离屏固定样例和独立静音播放。真实前台聊天、桌面合成、联网听感未测。主窗口可见时 CLI 拒绝面板截图，未更改窗口状态。主控独立复验后重新查空闲，再决定加载和回退，不能沿用开工读数。
+
 ## 3.11.0 本机体验已启用 · 2026-12-30
 
 用户要求验收通过且朗读空闲时直接提供与本地 Git 同版本的本机体验，保留设置和回退。GitHub 后续操作等用户体验后另行明确要求。本次未推送、打标签或发布。

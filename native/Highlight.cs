@@ -47,11 +47,11 @@ static partial class Reader {
             }
         }
 
-        public TextPatternRange[] Find(Snapshot s, Mark cue) {
+        public TextPatternRange[] Find(Snapshot s, Mark cue, TextPatternRange hint) {
             string key = follow.RowKey(s, rowKey);
             try {
                 if (Chat == s.Chat && key == rowKey) {
-                    var live = cue.Find(Range, Range.GetText(-1).Trim());
+                    var live = cue.Find(Range, Range.GetText(-1).Trim(), null, hint);
                     if (live != null) return live;
                 }
             } catch (Exception) {
@@ -63,7 +63,7 @@ static partial class Reader {
             string body;
             var scope = row.TextRange(out body);
             var mapped = new Mark { Digest = rowDigest, TextStart = offset + cue.TextStart, TextEnd = offset + cue.TextEnd };
-            return mapped.Find(scope, body);
+            return mapped.Find(scope, body, null, hint);
         }
     }
     // A drag is pending only until the worker assigns it to a job. Paused
@@ -174,8 +174,7 @@ static partial class Reader {
         // Chromium FindText can return the wrong run after a paragraph break.
         // Measure the actual UTF-16 prefix, since one UIA Character can span
         // several code units (emoji, combining marks or a CRLF).
-        static bool Extend(TextPatternRange range, TextPatternRange scope, int length) {
-            int actual = 0;
+        static bool Extend(TextPatternRange range, TextPatternRange scope, int length, int actual = 0) {
             for (int pass = 0; actual != length && pass < 8; ++pass) {
                 if (range.MoveEndpointByUnit(Endpoint.End, TextUnit.Character, length - actual) == 0) return false;
                 if (range.CompareEndpoints(Endpoint.End, scope, Endpoint.End) > 0)
@@ -184,7 +183,22 @@ static partial class Reader {
             }
             return actual == length;
         }
-        public TextPatternRange[] Find(TextPatternRange scope, string text, string verified = null) {
+        // 从头逐字移动长前缀可能超过一帧的有效期。上次的起点只作提示，
+        // 重新测量本轮范围内的 UTF-16 偏移，邻句只补走差值，随后仍逐段校验文字。
+        static bool UseStart(TextPatternRange match, TextPatternRange scope, TextPatternRange hint, int offset) {
+            if (hint == null || offset == 0) return false;
+            try {
+                if (hint.CompareEndpoints(Endpoint.Start, scope, Endpoint.Start) < 0 ||
+                    hint.CompareEndpoints(Endpoint.Start, scope, Endpoint.End) >= 0) return false;
+                match.MoveEndpointByRange(Endpoint.End, hint, Endpoint.Start);
+                int actual = match.GetText(-1).Length;
+                return actual <= offset && Extend(match, scope, offset, actual);
+            } catch (Exception) {
+                // 段落重建时旧端点可能已失效，回到本轮原文重新定位。
+                return false;
+            }
+        }
+        public TextPatternRange[] Find(TextPatternRange scope, string text, string verified = null, TextPatternRange hint = null) {
             int start, end;
             if (scope == null || !Resolve(text, verified, out start, out end)) return null;
             var raw = scope.GetText(-1);
@@ -192,8 +206,10 @@ static partial class Reader {
             int leading = raw.Length - trimmed.Length;
             if (!trimmed.StartsWith(text, StringComparison.Ordinal)) return null;
             var match = scope.Clone();
-            match.MoveEndpointByRange(Endpoint.End, scope, Endpoint.Start);
-            if (!Extend(match, scope, leading + start)) return null;
+            if (!UseStart(match, scope, hint, leading + start)) {
+                match.MoveEndpointByRange(Endpoint.End, scope, Endpoint.Start);
+                if (!Extend(match, scope, leading + start)) return null;
+            }
             var ranges = new List<TextPatternRange>();
             // An inline image can be taller than the entire viewport. Never
             // paint its rectangle or use it as the scroll destination.
@@ -423,11 +439,11 @@ static partial class Reader {
             return index >= 0 && index < s.Answers.Count ? s.Answers[index].Key : null;
         }
 
-        TextPatternRange[] Resolve(Snapshot s) {
+        TextPatternRange[] Resolve(Snapshot s, TextPatternRange hint) {
             if (target.Source.StartsWith("@")) {
                 var origin = selected;
                 if (origin == null || origin.Key != target.Source || (origin.Chat != s.Chat && returning == null)) return null;
-                return origin.Find(s, target);
+                return origin.Find(s, target, hint);
             }
             if (slot >= 0 && chat != s.Chat) return null;
             string key = follow.RowKey(s, target.Source);
@@ -443,7 +459,7 @@ static partial class Reader {
             string text;
             var scope = s.Answers[index].TextRange(out text);
             bool originalRow = s.Answers[index].Key == key;
-            var found = target.Find(scope, text, originalRow ? verified : null);
+            var found = target.Find(scope, text, originalRow ? verified : null, hint);
             if (found != null) {
                 if (originalRow && verified == null && target.Digest != null) verified = Mark.Plain(text);
                 slot = index;
@@ -460,6 +476,9 @@ static partial class Reader {
 
         public HighlightFrame Sample(Snapshot s, Mark next) {
             var session = follow;
+            var hint = ranges != null && snapshot != null && s != null && snapshot.Chat == s.Chat &&
+                snapshot.Clip == s.Clip && returning == session.Return && next != null && target != null &&
+                next.Source == target.Source && next.Digest == target.Digest ? ranges[0] : null;
             if (next != target || returning != session.Return) {
                 if (returning != session.Return || target == null || next == null || next.Source != target.Source || next.Digest != target.Digest) {
                     slot = -1;
@@ -485,16 +504,18 @@ static partial class Reader {
                 // Large conversations can take much longer than one scan
                 // interval. Don't keep using a range until that scan finishes.
                 if (snapshot != s || Stopwatch.GetTimestamp() - resolved >= Stopwatch.Frequency / 4) {
-                    if (snapshot == null || snapshot.Chat != s.Chat || snapshot.Clip != s.Clip) previous = null;
+                    bool sameView = snapshot != null && snapshot.Chat == s.Chat && snapshot.Clip == s.Clip;
+                    if (!sameView) previous = null;
                     snapshot = s;
-                    ranges = Resolve(s);
+                    ranges = Resolve(s, hint);
                     resolved = Stopwatch.GetTimestamp();
                 }
                 if (ranges == null) {
                     previous = null;
                     return null;
                 }
-                var lines = VisibleLines(ranges.SelectMany(r => r.GetBoundingRectangles()), s.Clip);
+                var lines = MeasureLines(() => VisibleLines(ranges.SelectMany(r => r.GetBoundingRectangles()), s.Clip),
+                    seen && previous != null && previous.Length > 0);
                 if (target != mark) return null;
                 // A virtual list can restore its previous scroll offset after
                 // UIA reports success. Retry only until the first stable,
@@ -511,9 +532,10 @@ static partial class Reader {
                     return null;
                 }
                 bool stable = previous != null && lines.SequenceEqual(previous);
-                if (previous != null && !stable) resolved = 0;
+                bool smallMove = seen && previous != null && !stable && SmallGeometryChange(previous, lines);
+                if (previous != null && !stable && !smallMove) resolved = 0;
                 previous = lines;
-                if (!stable) return null;
+                if (!stable && !smallMove) return null;
                 var frame = new HighlightFrame { Target = target, Chat = s.Chat, Clip = s.Clip, Lines = lines };
                 if (lines.Length > 0 && !seen) {
                     seen = true;
@@ -573,6 +595,24 @@ static partial class Reader {
         return lines.ToArray();
     }
 
+    // 只有已经亮起的同一目标允许复读一次空矩形。两次均为空就立即清框，
+    // 不沿用旧坐标，也不延长画面的 200 毫秒有效期。
+    static Rectangle[] MeasureLines(Func<Rectangle[]> read, bool wasVisible) {
+        var lines = read();
+        return wasVisible && lines.Length == 0 ? read() : lines;
+    }
+
+    static bool SmallGeometryChange(Rectangle[] before, Rectangle[] after) {
+        if (before == null || after == null || before.Length != after.Length) return false;
+        for (int i = 0; i < before.Length; ++i) {
+            if (Math.Abs(before[i].Left - after[i].Left) > 1 || Math.Abs(before[i].Top - after[i].Top) > 1 ||
+                Math.Abs(before[i].Right - after[i].Right) > 1 || Math.Abs(before[i].Bottom - after[i].Bottom) > 1) return false;
+        }
+        return true;
+    }
+
+    // 仅离屏验收入口实现，发布的助手编译时会移除此调用。
+    static partial void LayerUpdated(Bitmap bitmap);
     static HighlightWindow overlay;
     static void DrawHighlight(Rectangle[] lines, Color tint) {
         if (lines == null || lines.Length == 0) {
@@ -655,6 +695,7 @@ static partial class Reader {
                     DeleteDC(dc);
                     DeleteObject(pixels);
                 }
+                LayerUpdated(bitmap);
             }
             previous = lines;
             previousTint = tint;
@@ -770,6 +811,11 @@ static partial class Reader {
             new Rect(10, 47, 1, 1), new Rect(20, 0, 80, 1),
             new Rect(10, 30, 140, 18), new Rect(0, 80, 100, 18) }, new Rect(0, 0, 120, 48));
         if (lines.Length != 2 || lines[0].Left != 0 || lines[0].Right != 82 || lines[1].Right != 120 || lines[1].Bottom != 48) return false;
+        int reads = 0;
+        var empty = new Rectangle[0];
+        if (MeasureLines(() => ++reads == 1 ? empty : lines, true) != lines || reads != 2) return false;
+        if (MeasureLines(() => { reads++; return empty; }, true) != empty || reads != 4) return false;
+        if (MeasureLines(() => { reads++; return empty; }, false) != empty || reads != 5) return false;
         using (var image = new Bitmap(120, 48, PixelFormat.Format32bppPArgb)) {
             HandleCommand("FILL 0");
             HandleCommand("FILL 2");
