@@ -17,4 +17,6 @@
 
 修改运行中的开发版前用 `(orca plugin dev request . speech.get --json | ConvertFrom-Json).result.result | Select-Object playing,fetching,queued,suspended` 检查前后台是否空闲，避免热重载打断朗读或输出正文。默认缓存检查失败时保留原缓存，仅在测试进程给 LOCALAPPDATA 指定项目 .orca 下的独立空目录复验，分别记录两次结果。
 
+本机体验按用户约定执行。朗读插件验收可用后，确认没有播放、取文、排队或后台挂起任务，再直接提供与本地 Git 清单版本一致的本机体验。若运行的是独立副本，将上面命令的 `.` 换成运行副本的绝对路径，查询失败不能视为空闲。切换前核对已验收提交的文件、权限和快捷键，保留用户设置、声音偏好和可回退的旧副本。切换后复核来源、运行状态、版本、配置和权限。启动失败时恢复旧版。GitHub 推送、打标签和发布均须等用户体验后另行明确要求。
+
 开工同时查看 PROGRESS.md，若有 HANDOFF.md 也要先读。记录实际验收范围。修改后更新 PROGRESS.md、大纲、记录、CHANGELOG 并检查 git diff --check。仅在获授权且验证通过后本地提交。
