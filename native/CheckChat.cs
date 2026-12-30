@@ -244,6 +244,37 @@ static partial class Reader {
         Require(GetWindowRect(overlay.Handle, out edges), "Missing highlight window");
         return Rectangle.FromLTRB(edges.Left, edges.Top, edges.Width, edges.Height);
     }
+    [ThreadStatic] static int longReadLimit, longReads;
+    static partial void TextMeasured(int length) {
+        if (longReadLimit > 0 && length >= longReadLimit) ++longReads;
+    }
+
+    // 重扫同一句只需读一次完整正文。单独检查实际 UIA 读取量，不依赖机器负载。
+    static async Task CheckRefresh(string key, int start, int length) {
+        SetRange(key, start, length, "#348BFF");
+        var reader = new HighlightTracker();
+        var frame = await Task.Run(() => {
+            reader.Sample(Scan(host), mark);
+            current = Scan(host);
+            longReadLimit = start / 2;
+            longReads = 0;
+            try {
+                var fresh = reader.Sample(current, mark);
+                Require(longReads == 1, "Repeated long read during a single cue refresh");
+                return fresh;
+            } finally { longReadLimit = 0; }
+        });
+        Require(frame != null && !Present(frame, frame.Current(current, mark)).IsEmpty, "Missing refreshed outline");
+        await Task.Delay(220);
+        Require(!frame.Current(current, mark) && Present(frame, frame.Current(current, mark)).IsEmpty,
+            "Expired geometry stayed visible");
+        var renewed = await Task.Run(() => reader.Sample(current, mark));
+        Require(renewed != null && !Present(renewed, renewed.Current(current, mark)).IsEmpty, "Failed to remeasure");
+        HandleCommand("MARK -");
+        Require(mark == null && Present(renewed, renewed.Current(current, mark)).IsEmpty, "Outline survived stop");
+        Console.WriteLine("PASS  stop clear after refresh and expiry");
+    }
+
     static int paints;
     static bool measuring;
     static Bitmap firstLayer;
@@ -359,6 +390,10 @@ static partial class Reader {
             Console.WriteLine("PASS  next cue in {0}ms", clock.ElapsedMilliseconds);
             HandleCommand("SESSION 78 0");
             Require(Present(displayed, displayed.Current(current, mark)).IsEmpty, "Old outline survived a session change");
+            running = false;
+            await Task.WhenAll(producer, trackerThread);
+            measuring = false;
+            await CheckRefresh(row.Key, start, "中间检验定位。".Length);
         } finally {
             running = false;
             measuring = false;

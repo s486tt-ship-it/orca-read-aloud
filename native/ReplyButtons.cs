@@ -116,18 +116,25 @@ static partial class Reader {
             }
         }
         public TextPatternRange TextRange(out string text) {
-            text = "";
+            string raw;
+            return TextRange(out text, out raw);
+        }
+        // 同一次定位保留未裁剪的本轮文本，避免再次跨进程读取整篇回复。
+        public TextPatternRange TextRange(out string text, out string raw) {
+            text = raw = "";
             var doc = Ancestor(Body, e => e.Current.ControlType == ControlType.Document);
             if(doc == null || CopyLabels(Copy.Current.Name) == null || Id(Raw.GetParent(Copy)) != Id(Body)) return null;
             var pattern = (TextPattern)doc.GetCurrentPattern(TextPattern.Pattern);
             var range = pattern.RangeFromChild(Body);
             try {
                 range.MoveEndpointByRange(TextPatternRangeEndpoint.End, pattern.RangeFromChild(Copy), TextPatternRangeEndpoint.Start);
-                text = range.GetText(-1).Trim();
+                raw = ReadRangeText(range);
+                text = raw.Trim();
             } catch(InvalidOperationException) { }
             if(text.Length == 0) {
                 range = pattern.RangeFromChild(Body);
-                text = TrimToolbar(range.GetText(-1)).Trim();
+                raw = ReadRangeText(range);
+                text = TrimToolbar(raw).Trim();
             }
             return range;
         }

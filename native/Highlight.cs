@@ -93,6 +93,14 @@ static partial class Reader {
     static volatile bool trackingFill = true; // Legacy workers never send FILL.
     static readonly AutoResetEvent markChanged = new AutoResetEvent(false);
 
+    // 离屏检查只统计读取长度，不传递文字。发布助手编译时移除观察调用。
+    static partial void TextMeasured(int length);
+    static string ReadRangeText(TextPatternRange range) {
+        string value = range.GetText(-1);
+        TextMeasured(value.Length);
+        return value;
+    }
+
     sealed class Mark {
         public string Source;
         public int Start, End;
@@ -179,34 +187,44 @@ static partial class Reader {
                 if (range.MoveEndpointByUnit(Endpoint.End, TextUnit.Character, length - actual) == 0) return false;
                 if (range.CompareEndpoints(Endpoint.End, scope, Endpoint.End) > 0)
                     range.MoveEndpointByRange(Endpoint.End, scope, Endpoint.End);
-                actual = range.GetText(-1).Length;
+                actual = ReadRangeText(range).Length;
             }
             return actual == length;
         }
         // 从头逐字移动长前缀可能超过一帧的有效期。上次的起点只作提示，
         // 重新测量本轮范围内的 UTF-16 偏移，邻句只补走差值，随后仍逐段校验文字。
-        static bool UseStart(TextPatternRange match, TextPatternRange scope, TextPatternRange hint, int offset) {
+        static bool UseStart(TextPatternRange match, TextPatternRange scope, TextPatternRange hint, int offset, string raw) {
             if (hint == null || offset == 0) return false;
             try {
                 if (hint.CompareEndpoints(Endpoint.Start, scope, Endpoint.Start) < 0 ||
                     hint.CompareEndpoints(Endpoint.Start, scope, Endpoint.End) >= 0) return false;
                 match.MoveEndpointByRange(Endpoint.End, hint, Endpoint.Start);
-                int actual = match.GetText(-1).Length;
+                // 句首靠近末尾时，用本轮范围的短后缀核对 UTF-16 偏移。
+                // 只借用提示的端点，仍从新范围取文、逐段校验并重测坐标。
+                int actual;
+                if (offset > raw.Length / 2) {
+                    var tail = scope.Clone();
+                    tail.MoveEndpointByRange(Endpoint.Start, hint, Endpoint.Start);
+                    string suffix = ReadRangeText(tail);
+                    if (suffix.Length == 0 || !raw.EndsWith(suffix, StringComparison.Ordinal)) return false;
+                    actual = raw.Length - suffix.Length;
+                } else actual = ReadRangeText(match).Length;
                 return actual <= offset && Extend(match, scope, offset, actual);
             } catch (Exception) {
                 // 段落重建时旧端点可能已失效，回到本轮原文重新定位。
                 return false;
             }
         }
-        public TextPatternRange[] Find(TextPatternRange scope, string text, string verified = null, TextPatternRange hint = null) {
+        public TextPatternRange[] Find(TextPatternRange scope, string text, string verified = null, TextPatternRange hint = null,
+            string raw = null) {
             int start, end;
             if (scope == null || !Resolve(text, verified, out start, out end)) return null;
-            var raw = scope.GetText(-1);
+            if (raw == null) raw = ReadRangeText(scope);
             var trimmed = raw.TrimStart();
             int leading = raw.Length - trimmed.Length;
             if (!trimmed.StartsWith(text, StringComparison.Ordinal)) return null;
             var match = scope.Clone();
-            if (!UseStart(match, scope, hint, leading + start)) {
+            if (!UseStart(match, scope, hint, leading + start, raw)) {
                 match.MoveEndpointByRange(Endpoint.End, scope, Endpoint.Start);
                 if (!Extend(match, scope, leading + start)) return null;
             }
@@ -224,7 +242,7 @@ static partial class Reader {
                     while (next > start && Layout(text[next - 1])) --next;
                 }
                 match.MoveEndpointByRange(Endpoint.Start, match, Endpoint.End);
-                if (!Extend(match, scope, next - start) || match.GetText(-1) != text.Substring(start, next - start)) return null;
+                if (!Extend(match, scope, next - start) || ReadRangeText(match) != text.Substring(start, next - start)) return null;
                 if (!skip) ranges.Add(match.Clone());
                 start = next;
             }
@@ -456,10 +474,10 @@ static partial class Reader {
                 }
                 index = slot;
             }
-            string text;
-            var scope = s.Answers[index].TextRange(out text);
+            string text, raw;
+            var scope = s.Answers[index].TextRange(out text, out raw);
             bool originalRow = s.Answers[index].Key == key;
-            var found = target.Find(scope, text, originalRow ? verified : null, hint);
+            var found = target.Find(scope, text, originalRow ? verified : null, hint, raw);
             if (found != null) {
                 if (originalRow && verified == null && target.Digest != null) verified = Mark.Plain(text);
                 slot = index;
