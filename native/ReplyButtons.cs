@@ -93,6 +93,7 @@ static partial class Reader {
 
     class Answer {
         public string Key;
+        public string StampPair, Identity, Version;
         public UI Body, Copy;
         public Rectangle Bounds;
         public string Row = "";
@@ -105,7 +106,7 @@ static partial class Reader {
             }
             return "";
         }
-        string ReadOnce() {
+        public string ReadOnce() {
             try {
                 string text;
                 TextRange(out text);
@@ -143,6 +144,7 @@ static partial class Reader {
     }
     class Snapshot {
         public IntPtr Window;
+        public string Origin;
         public string Chat = "";
         public UI ChatPane;
         public ChatLabels Labels;
@@ -199,6 +201,7 @@ static partial class Reader {
         result.Busy = pane.FindFirst(TreeScope.Descendants, Stop) != null;
         var clip = chat.Current.BoundingRectangle;
         result.Clip = clip;
+        string prompt = null;
         foreach(UI control in chat.FindAll(TreeScope.Descendants, Actions)) {
             string action = control.Current.Name;
             var labels = CopyLabels(action);
@@ -213,11 +216,17 @@ static partial class Reader {
             var body = Raw.GetParent(control);
             string css = body.Current.ClassName;
             var classes = new HashSet<string>(css.Split(' '));
-            if(!classes.Contains("select-text") || !classes.Contains("text-chat-foreground")) continue;
+            bool assistant = classes.Contains("select-text") && classes.Contains("text-chat-foreground");
             var reply = Raw.GetNextSibling(control);
             if(reply == null || reply.Current.ControlType != ControlType.Button) continue;
             var name = reply.Current.Name;
             if(name != labels.Reply) continue;
+            string stamp = ToolbarStamp(reply);
+            if (!assistant) {
+                prompt = stamp;
+                if (result.Origin == null) result.Origin = prompt;
+                continue;
+            }
             result.Labels = labels;
             // Only a finished answer also offers "branch from this reply"; a live answer does not.
             bool finished = false;
@@ -227,6 +236,7 @@ static partial class Reader {
             }
             if(!finished) continue;
             var row = new Answer { Body = body, Copy = control, Key = Id(body), Bounds = Position(control, clip) };
+            if (prompt != null && stamp != null) row.StampPair = prompt + stamp;
             result.Answers.Add(row);
             result.Latest = row;
             if(!diagnostics) continue;
@@ -536,6 +546,7 @@ static partial class Reader {
         // Styling alone must not invalidate the UIA range or repeat its scroll request.
         if(line == "FILL 0" || line == "FILL 1") trackingFill = line == "FILL 1";
         if(line.StartsWith("READ ")) Interlocked.Exchange(ref request, line.Substring(5));
+        if(line.StartsWith("PICK ")) Interlocked.Exchange(ref pick, line.Substring(5));
         if(line == "AUTO 1" || line == "AUTO 0") automatic = line == "AUTO 1";
         if(line.StartsWith("SELECT ")) {
             selection = line == "SELECT 1";
@@ -567,8 +578,10 @@ static partial class Reader {
         string requested = null;
         int missed = 0;
         string lastState = null;
+        var catalog = new Catalog();
         while(running) {
             try {
+                int epoch = workspaceEpoch;
                 var s = scan();
                 current = s;
                 missed = 0;
@@ -577,7 +590,11 @@ static partial class Reader {
                     (s.Labels == null ? "" : " locale=" + s.Labels.Locale);
                 if(state != lastState) { lastState = state; Log("scan " + state); }
                 // The worker counts consecutive scans, including identical idle frames.
-                Send("SCAN " + state);
+                string book = catalog.Describe(s, epoch);
+                if (epoch != workspaceEpoch) continue;
+                Send("SCAN " + state + book);
+                string selectionRequest = Interlocked.Exchange(ref pick, null);
+                if (selectionRequest != null) Send(Pick(s, epoch, selectionRequest));
                 string ticket = Interlocked.Exchange(ref latestRequest, null);
                 if (ticket != null) {
                     string answer = s.Latest == null ? "" : s.Latest.Read();
@@ -679,6 +696,7 @@ static partial class Reader {
     [STAThread] static int Main(string[] args) {
         SetProcessDpiAwarenessContext(new IntPtr(-4));
         Console.OutputEncoding = new UTF8Encoding(false);
+        if(args.Length > 0 && args[0] == "--check-history") return CheckHistory() ? 0 : 1;
         if(args.Length > 0 && args[0] == "--check-protocol") {
             if (!CheckHighlight()) return 1;
             foreach (var labels in Languages) {

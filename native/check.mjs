@@ -9,12 +9,23 @@ import { nativeTools } from './tools.mjs'
 import { setTimeout as wait } from 'node:timers/promises'
 import { createAudio, drainAudio, EMPTY_LOCAL_AUDIO } from '../src/audio.mjs'
 import { speakReply } from '../src/speech.mjs'
+import { versionOf } from '../src/history.mjs'
 
 const { helper, player } = nativeTools()
 const scans = execFileSync(helper, ['--check-protocol'], { encoding: 'utf8', windowsHide: true, timeout: 5000 })
 assert.equal(scans.match(/^SCAN sample idle new /gm)?.length, 3)
 assert.equal(scans.match(/ locale=en$/gm)?.length, 4)
 console.log('PASS  ReplyButtons localized toolbar and three stable scans')
+const history = execFileSync(helper, ['--check-history'], { encoding: 'utf8', windowsHide: true, timeout: 5000 })
+const [catalog, response] = history.trim().split(/\r?\n/)
+const [first, second] = catalog.split(' book=0:')[1].split(':')[1].split(',')
+assert.equal(first.split('.')[0], 'one')
+assert.equal(second.split('.')[0], 'two')
+assert.notEqual(first.split('.')[1], second.split('.')[1])
+assert.equal(first.split('.')[2], versionOf('固定\n示例。'))
+assert.notEqual(first.split('.')[2], versionOf('固定 示例。'))
+assert.equal(response, 'PICKED 1 ' + Buffer.from('固定\r\n\uFFFC示例。').toString('base64'))
+console.log('PASS  同秒同文分行、卸载首行后取回次行、非尾行回读、过期会话与版本拒绝')
 
 const result = execFileSync(player, ['--check-protocol'], { encoding: 'utf8', windowsHide: true, timeout: 5000 })
 assert.match(result, /^GAIN 300$/m)

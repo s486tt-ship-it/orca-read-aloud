@@ -9,6 +9,7 @@ import {
 } from './settings'
 import { speakReply } from './speech.mjs'
 import { watch } from './watch.mjs'
+import { history, openHistory, same } from './history.mjs'
 import { drainAudio } from './audio.mjs'
 import { startMaintenance, stopMaintenance } from '../native/tools.mjs'
 
@@ -20,14 +21,16 @@ type Session = (() => void) & {
   jumpTo?(segment: number, offset?: number): void
 }
 type Preferences = {
+  book?: ReturnType<typeof history>
   voices?: VoicePreferences | null
   sync?: (locale: string) => void
   syncEnabled?: boolean
 }
 type Speak = (
   text: string, config: Config, status: (message: string) => void,
-  done: (code: number) => void, progress: (value: Playback) => void
+  done: (code: number, complete?: boolean) => void, progress: (value: Playback) => void
 ) => Session
+type Receipt = { page: string; id: string; version: string; key: string; batch?: number }
 type Monitor = {
   close(): void
   latest(): Promise<string | null>
@@ -42,17 +45,19 @@ type Monitor = {
   setSelection?(value: boolean): void
   setTrackingFill?(value: boolean): void
   cancelLatest?(): void
-  cancelAuto?(): void
+  cancelAuto?(hold?: boolean): void
+  bindHistory?(book: ReturnType<typeof history>, workspace: () => string, layout: (rows: Receipt[], page: string) => Receipt[]): void
+  latestRecord?(): Receipt | undefined
   resetWorkspace?(): void
 }
 type Connect = (
-  reply: (id: string, text: string, auto: boolean, source?: string) => void,
+  reply: (id: string, text: string, auto: boolean, source?: string, receipt?: Receipt) => void,
   change: (message: string, locale?: string) => void,
   stop: (id?: string) => void,
   enabled: boolean,
   fail: (message: string) => void,
   start?: (...args: any[]) => any,
-  projectChange?: (previous: string, current: string) => void
+  projectChange?: (previous: string, current: string, catalog?: boolean) => void
 ) => Monitor
 const results: Record<number, string> = {
   0: '朗读完成', 2: '播放已中断', 10: '没有可朗读的文字', 11: '没有找到已完成的回复', 12: '缺少对应的 Windows 语音'
@@ -67,9 +72,14 @@ export function register(
   clipboard: () => Promise<string> = readClipboard,
   preferences: Preferences = {}
 ) {
-  type Entry = { id: string; text: string }
+  const book = preferences.book ?? history()
+  type Entry = { id: string; text: string; receipt?: Receipt }
   let nextJob = 0
-  type Job = { number: number; cancel: Session; id?: string; source?: string; original?: string; auto: boolean; manualPause: boolean; playback: Playback | null }
+  type Job = {
+    number: number; cancel: Session; id?: string; source?: string; original?: string
+    auto: boolean; manualPause: boolean; playback: Playback | null; receipt?: Receipt
+    waitingForPage?: boolean
+  }
   type Reader = { job?: Job; queue: Entry[] }
   let voices = { ...preferences.voices }
   if (start !== safeConfig) rememberVoice(voices, start.voice)
@@ -82,6 +92,7 @@ export function register(
   let focus: Reader = { queue: [] }
   const background = new Map<string, Reader>()
   let workspace: string | undefined
+  let historyWorkspace = ''
   let pendingLocks = 0
   let checkingProvider = false
   let offlineError = false
@@ -145,6 +156,10 @@ export function register(
     bar(message, !!focus.job)
     return update({ fetching: false, message })
   }
+  function hold(reader: Reader) {
+    if (reader.job?.receipt) book.finish(reader.job.receipt, false)
+    for (const entry of reader.queue) if (entry.receipt) book.finish(entry.receipt, false)
+  }
   function discard(reader: Reader) {
     const job = reader.job
     reader.job = undefined
@@ -157,36 +172,39 @@ export function register(
     previousQueue = undefined
     focus.queue.length = 0
   }
-  function stop() {
+  function stop(holdPending: boolean = true) {
     request++
+    if (holdPending) hold(focus)
     clearQueue()
     monitor?.cancelLatest?.()
-    monitor?.cancelAuto?.()
+    monitor?.cancelAuto?.(holdPending)
     discard(focus)
     return report('已停止')
   }
   function advance(code: number) {
     const next = focus.queue.shift()
-    return next ? begin(next.text, next.id, true) : report(results[code] ?? '朗读失败')
+    return next ? begin(next.text, next.id, true, next.id, next.receipt) : report(results[code] ?? '朗读失败')
   }
   function parkOthers() {
     for (const reader of background.values()) reader.job?.cancel.park?.()
   }
-  function begin(text: string, id?: string, auto = false, source = id): State {
+  function begin(text: string, id?: string, auto = false, source = id, receipt?: Receipt): State {
     if (focus.job || disposed) return state
     if (!text.trim()) return report(results[10])
     // Preserve the paused session but release its devices if another workspace actually plays.
     parkOthers()
     const owner = focus
-    const job: Job = { number: ++nextJob, cancel: () => {}, id, source, original: source ? text : undefined, auto, manualPause: false, playback: null }
+    const job: Job = { number: ++nextJob, cancel: () => {}, id, source, receipt, original: source ? text : undefined, auto, manualPause: false, playback: null }
     owner.job = job
     report(auto ? '自动朗读中' : '正在朗读')
     job.cancel = speak(text, playbackConfig(),
       message => {
         if (focus.job === job && message !== state.message) update({ message })
       },
-      code => {
+      (code, complete) => {
         if (owner.job !== job || disposed) return
+        // 失败仍可在下次进入会话时尝试，当前帧不循环重试。
+        if (receipt && (code === 0 || code === 10)) book.finish(receipt, code === 0 && complete === true)
         monitor?.release?.(job)
         owner.job = undefined
         if (code !== 0 && code !== 10) owner.queue.length = 0
@@ -207,20 +225,77 @@ export function register(
       })
     return state
   }
-  function reply(id: string, text: string, auto: boolean, source?: string) {
+  function layout(rows: Receipt[], page: string) {
+    const { job } = focus
+    const current = rows.find(row => same(row, job?.receipt))
+    if (job?.auto && job.receipt && (job.receipt.page !== page || (job.waitingForPage && rows.length && !current))) {
+      // 同一项目内已切到别的聊天。保留未完成的记录，回原对话重新核对后再读。
+      if (job.manualPause) book.finish(job.receipt, false)
+      stop(false)
+      return []
+    }
+    // 只有同一对话、同一消息及版本均吻合，才复用待播和定位信息。
+    let changed = false
+    if (previousQueue?.some(entry => rows.some(row => same(row, entry.receipt)))) {
+      clearTimeout(chatTimer)
+      focus.queue = previousQueue
+      previousQueue = undefined
+      changed = true
+    }
+    if (job && current && current.key !== job.id) {
+      job.source = job.id = current.key
+      monitor?.playing(job.id)
+      syncHighlight()
+    }
+    if (job?.waitingForPage && current) {
+      job.waitingForPage = false
+      if (!job.manualPause && !job.playback?.interruption) {
+        parkOthers()
+        job.cancel.control?.({ action: 'resume' })
+        report('已恢复朗读')
+      }
+    }
+    for (let index = 0; index < focus.queue.length; index++) {
+      const entry = focus.queue[index]
+      const ref = entry.receipt
+      if (!ref) continue
+      const row = rows.find(row => row.page === ref.page && row.id === ref.id)
+      if (same(row, ref) && row) entry.id = row.key
+      else if (rows.length || page !== ref.page) {
+        // 先撤下过期行及后续行。重新按顺序取文，前一条即使此刻播完也不能越过新版。
+        focus.queue.splice(index)
+        monitor?.cancelAuto?.()
+        changed = true
+        break
+      }
+    }
+    if (changed) update({})
+    return [job, ...focus.queue].flatMap(entry => entry?.receipt ? [entry.receipt] : [])
+  }
+  function reply(id: string, text: string, auto: boolean, source?: string, receipt?: Receipt) {
     if (disposed || !text.trim()) return
     const { job, queue } = focus
     if (auto) {
-      if (!config.autoRead || state.fetching || job?.id === id) return
-      if (job && config.arrival === 'queue') {
-        if (!queue.some(item => item.id === id)) queue.push({ id, text })
+      if (state.fetching && receipt) monitor?.cancelAuto?.()
+      if (!config.autoRead || state.fetching || (receipt ? same(job?.receipt, receipt) : job?.id === id)) return
+      const batch = receipt?.batch !== undefined && receipt.page === job?.receipt?.page &&
+        (receipt.batch === job.receipt.batch || receipt.id === job.receipt.id)
+      if (job && (config.arrival === 'queue' || batch)) {
+        if (!queue.some(item => receipt ? same(item.receipt, receipt) : item.id === id)) queue.push({ id, text, receipt })
         update({})
         return
       }
-      if (job && !(config.arrival === 'replace' && job.auto && !job.manualPause && !job.playback?.interruption)) return
+      if (job && !(config.arrival === 'replace' && job.auto && !job.manualPause && !job.playback?.interruption)) {
+        if (receipt) book.finish(receipt, false)
+        return
+      }
     }
-    if (job || state.fetching) stop()
-    begin(text, id, auto, source)
+    if (job || state.fetching) {
+      if (auto) hold(focus)
+      // 点另一条重读只中断当前播放器，未读项仍可按顺序重新取回。
+      stop(false)
+    }
+    begin(text, id, auto, source, receipt)
   }
   async function readLatest() {
     if (focus.job || state.fetching) return state
@@ -228,7 +303,7 @@ export function register(
     update({ fetching: true, message: '正在获取回复' })
     const text = await monitor?.latest().catch(() => null)
     if (disposed || token !== request) return state
-    return text ? begin(text, monitor?.latestKey?.() ?? '') : report(results[11])
+    return text ? begin(text, monitor?.latestKey?.() ?? '', false, undefined, monitor?.latestRecord?.()) : report(results[11])
   }
   function switchReader(previous: string, current: string) {
     if (disposed || previous === current) return
@@ -247,18 +322,23 @@ export function register(
     }
     const job = focus.job
     if (job) {
-      if (!job.manualPause && !job.playback?.interruption) {
+      if (job.auto && job.receipt) {
+        // 工作区事件早于聊天扫描，不能先放出上一会话的音频。
+        job.waitingForPage = true
+      } else if (!job.manualPause && !job.playback?.interruption) {
         parkOthers()
         job.cancel.control?.({ action: 'resume' })
       }
       report(job.playback?.interruption === 'voice' ? results[12] : job.playback?.interruption ? '播放中断，请点继续'
-        : job.manualPause ? '已返回项目，朗读保持暂停' : '已恢复朗读')
+        : job.manualPause || job.waitingForPage ? '已返回项目，朗读保持暂停' : '已恢复朗读')
     } else if (focus.queue.length) advance(0)
     else report(background.size ? '切换项目，朗读已暂停' : '准备就绪')
   }
   // The host sends the initial focus and repeats it on terminal renames. UIA IDs can
   // change every time the chat is mounted, so they are only a fallback for older hosts.
   const workspaceChange = orca.events.on('workspace.changed', ({ context }) => {
+    // 旧宿主的同名文件夹可共用显示名，不能把它当成持久化记录的工作区标识。
+    historyWorkspace = context?.workspaceId || ''
     const next = context?.workspaceId || (context?.displayName ? 'folder:' + context.displayName : '')
     if (disposed || (workspace === undefined && !next) || workspace === next) return
     const previous = workspace
@@ -278,8 +358,12 @@ export function register(
       update({})
     }
   })
-  function chatChange(previous: string, current: string) {
+  function chatChange(previous: string, current: string, catalog?: boolean) {
     if (workspace === undefined) return switchReader(previous, current)
+    if (!catalog && focus.job?.auto && focus.job.receipt) {
+      stop(false)
+      return
+    }
     // UIA can switch first. Detach the old queue immediately, but allow the host
     // two foreground scans to associate it with the workspace we just left.
     if (!focus.queue.length) return
@@ -322,7 +406,7 @@ export function register(
     if (job && job.number === jobId) job.cancel.jumpTo?.(segment, offset)
     return state
   })
-  orca.panels.handle('speech.stop', stop)
+  orca.panels.handle('speech.stop', () => stop())
   orca.commands.register('pauseResume', () => {
     const job = focus.job
     if (job) control({ action: job.playback?.paused || job.manualPause ? 'resume' : 'pause' })
@@ -334,11 +418,15 @@ export function register(
       return state
     }
     if (input.action === 'stopAll') {
-      for (const reader of background.values()) discard(reader)
+      for (const reader of background.values()) {
+        hold(reader)
+        discard(reader)
+      }
       background.clear()
       return stop()
     }
     if (input.action === 'clearQueue') {
+      for (const entry of focus.queue) if (entry.receipt) book.finish(entry.receipt, false)
       clearQueue()
       return update({})
     }
@@ -347,6 +435,7 @@ export function register(
       if (!job || !focus.queue.length) return state
       // Detach first. A cancelled player's final callback must not dequeue again.
       focus.job = undefined
+      if (job.receipt) book.finish(job.receipt, false)
       monitor?.release?.(job)
       job.cancel()
       return advance(0)
@@ -366,6 +455,7 @@ export function register(
   function apply() {
     if (disposed) return state
     const previousUI = config.uiLanguage
+    const previousArrival = config.arrival
     config = effectiveConfig()
     if (config.uiLanguage !== previousUI) bar(state.message, !!focus.job)
     const playback = playbackConfig()
@@ -373,13 +463,13 @@ export function register(
     monitor?.setSelection?.(config.selection)
     monitor?.setTrackingFill?.(config.trackingFill)
     for (const [key, reader] of background) {
-      if (!config.autoRead || config.arrival !== 'queue') reader.queue.length = 0
+      if (!config.autoRead || (config.arrival !== previousArrival && config.arrival !== 'queue')) reader.queue.length = 0
       if ((!config.autoRead && reader.job?.auto) || (!reader.job && !reader.queue.length)) {
         background.delete(key)
         discard(reader)
       } else reader.job?.cancel.configure?.(playback)
     }
-    if (!config.autoRead || config.arrival !== 'queue') clearQueue()
+    if (!config.autoRead || (config.arrival !== previousArrival && config.arrival !== 'queue')) clearQueue()
     if (!config.autoRead && focus.job?.auto) return stop()
     focus.job?.cancel.configure?.(playback)
     syncHighlight()
@@ -493,6 +583,7 @@ export function register(
       if (!focus.job && !state.fetching) report(message)
       void orca.log('朗读提示：' + message)
     }, undefined, chatChange)
+    monitor.bindHistory?.(book, () => historyWorkspace, layout)
     monitor.onLocation?.(() => update({}))
     monitor.setSelection?.(config.selection)
     monitor.setTrackingFill?.(config.trackingFill)
@@ -510,21 +601,23 @@ export function register(
     for (const reader of background.values()) discard(reader)
     background.clear()
     monitor?.close()
+    return book.flush()
   }
 }
 
 export default async function activate(orca: OrcaWorkerApi) {
   const sync = developmentSync()
-  const [config, voices, syncEnabled] = await Promise.all([
+  const [config, voices, syncEnabled, book] = await Promise.all([
     readConfig(orca.settings), readVoices(orca.storage),
-    sync && orca.storage.get('syncSettings').catch(() => false)
+    sync && orca.storage.get('syncSettings').catch(() => false),
+    openHistory(orca.storage, () => { void orca.log('本地朗读记录暂时不可用') })
   ])
-  cleanup = register(orca, speakReply, watch, config, readClipboard, { voices, sync, syncEnabled: syncEnabled === true })
+  cleanup = register(orca, speakReply, watch, config, readClipboard, { voices, book, sync, syncEnabled: syncEnabled === true })
   startMaintenance((message: string) => { void orca.log(message) })
 }
 
 export async function deactivate() {
-  cleanup?.()
+  await cleanup?.()
   cleanup = undefined
   await drainAudio()
   stopMaintenance()

@@ -6,13 +6,14 @@ import { register } from './worker.ts'
 import { defaults } from './settings.ts'
 import { watch } from './watch.mjs'
 import { speakReply } from './speech.mjs'
+import { openHistory, storageKey, versionOf } from './history.mjs'
 
 // Independent wire fixtures for the compacted UTF-16 samples.
 const sampleSpan = ' 0 4 PHHZD9mC5hnQBHJ4zVE/H8M1m2sT5jwJaeze184l4h8='
 const twoSentences = ' F4EBbyeklgK7sWvv7XSDoqrGpt9z7N0aaHC91QlYmDU='
 
 // Exercise the production scan parser, workspace events, worker and playback loop together.
-async function fixture(config = {}, save) {
+async function fixture(config = {}, save, storage) {
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), kill() {} })
   const commands = [], players = []
   let preparations = 0
@@ -43,14 +44,15 @@ async function fixture(config = {}, save) {
   }
   let cleanup
   const worker = await mountWorker({
-    default(orca) {
+    async default(orca) {
       const api = save ? { ...orca, settings: { ...orca.settings, set: save } } : orca
       cleanup = register(api,
         (text, settings, status, done, progress) => speakReply(text, settings, status, done, progress, create),
         (reply, change, stop, enabled, fail, _, switched) => watch(reply, change, stop, enabled, fail, () => child, switched),
-        { ...defaults, provider: 'local', ...config })
+        { ...defaults, provider: 'local', ...config }, undefined,
+        storage ? { book: await openHistory(storage, () => {}) } : {})
     },
-    deactivate() { cleanup() }
+    deactivate() { return cleanup() }
   })
   const emit = line => child.stdout.write(line + '\n')
   const sample = Buffer.from('固定样例').toString('base64')
@@ -856,4 +858,511 @@ test('empty drawings and silent symbol jobs advance a reply queue once, lexical 
   assert.equal((await t.get()).playing, false)
   assert.equal((await t.get()).queued, 0)
   await t.worker.deactivate()
+})
+
+// 以下样例使用实际扫描协议、Worker 和播放循环。只替换 UIA 输入、音频设备与本地 JSON 存储。
+function store() {
+  return {
+    async get(key) { assert.equal(key, storageKey); return this.value },
+    async set(key, value) { assert.equal(key, storageKey); this.value = structuredClone(value) }
+  }
+}
+const row = (key, text = '同一条示例。', stamp = key) => ({ key, text, id: versionOf('提问和工具栏' + stamp) })
+const wire = text => Buffer.from(text).toString('base64')
+async function reader(storage = store(), arrival = 'queue') {
+  const t = await fixture({ arrival }, undefined, storage)
+  await t.switchTo('项目一')
+  const picks = () => t.commands.filter(line => line.startsWith('PICK '))
+  const epoch = () => t.commands.filter(cmd => cmd.startsWith('WORKSPACE ')).at(-1)?.split(' ')[1] ?? '0'
+  function scan(rows, { chat = 'page', origin = '对话一', busy = false, count = 3, generation = epoch() } = {}) {
+    const items = rows.map(item => [item.key, item.id, versionOf(item.text)].join('.')).join(',')
+    for (let i = 0; i < count; i++)
+      t.emit('SCAN ' + chat + ' ' + (busy ? 'busy' : 'idle') + ' ' + (rows.at(-1)?.key ?? '-') +
+        ' n=' + rows.length + ' locale=zh book=' + generation + ':' + versionOf(origin) + ':' + items)
+  }
+  async function deliver(item, pick = picks().at(-1)) {
+    assert.ok(!!pick)
+    const [, ticket, , , , key, identity] = pick.split(' ')
+    assert.equal(key, item.key)
+    assert.equal(identity, item.id + '.' + versionOf(item.text))
+    t.emit('PICKED ' + ticket + ' ' + wire(item.text))
+    await flush()
+  }
+  async function finish(code = 0) {
+    t.players.at(-1).finish(code)
+    await flush()
+  }
+  return { ...t, scan, picks, deliver, finish, storage, control: action => t.worker.request('speech.control', { action }) }
+}
+
+test('首次不倒灌，连续同文按行排队，尾条变化及重复回执不覆盖前条，读完后重启仍跳过', async () => {
+  const db = store(), t = await reader(db), old = row('old'), a = row('a'), b = row('b'), c = row('c', '第三条。')
+  t.scan([old])
+  assert.equal(t.picks().length, 0)
+  t.scan([old], { busy: true })
+  t.scan([old, a, b])
+  const request = t.picks()[0]
+  t.scan([old, a, b, c])
+  assert.equal(t.picks().length, 1)
+  await t.deliver(a, request)
+  t.scan([old, a, b, c])
+  await t.deliver(a, request)
+  await t.deliver(b)
+  t.scan([old, a, b, c])
+  await t.deliver(c)
+  assert.equal((await t.get()).queued, 2)
+  t.scan([old, row('new-a', a.text, 'a'), row('new-b', b.text, 'b'), c], { chat: 'rebuilt' })
+  assert.equal((await t.get()).queued, 2)
+  await t.finish()
+  assert.ok(t.commands.includes('PLAY new-b'))
+  await t.finish()
+  await t.finish()
+  assert.deepEqual(t.players.map(x => x.spoken), [a.text, b.text, c.text])
+  await t.worker.deactivate()
+  assert.equal(db.value[0].rows.filter(x => x[2] === 'done').length, 3)
+  assert.ok(!JSON.stringify(db.value).includes('示例'))
+  assert.ok(!JSON.stringify(db.value).includes('项目一'))
+  const again = await reader(db)
+  again.scan([old, a, b, c], { chat: 'reopen' })
+  assert.equal(again.picks().length, 0)
+  again.emit('MANUAL a ' + wire(a.text))
+  await flush()
+  assert.equal(again.players.length, 1)
+  await again.worker.request('speech.stop')
+  await again.worker.deactivate()
+  assert.equal(db.value[0].rows.filter(x => x[2] === 'done').length, 3)
+})
+
+test('同工作区别的会话及另一工作区以各自的历史为准，虚拟列表换行不会倒灌', async () => {
+  const t = await reader(), a = row('a'), b = row('b'), c = row('c'), d = row('d')
+  t.scan([a, b])
+  t.scan([a, b, c])
+  await t.deliver(c)
+  await t.finish()
+  t.scan([row('r', b.text, 'b'), c], { origin: '窗口中段', chat: 'new' })
+  t.scan([b, c, d], { origin: '窗口中段', chat: 'new' })
+  await t.deliver(d)
+  await t.finish()
+  t.scan([a], { chat: 'other', origin: '对话二' })
+  t.scan([a, c], { chat: 'other', origin: '对话二' })
+  await t.deliver(c)
+  await t.finish()
+  await t.switchTo('项目二')
+  t.scan([a])
+  t.scan([a, c])
+  await t.deliver(c)
+  await t.finish()
+  assert.equal(t.players.length, 4)
+  await t.worker.deactivate()
+})
+
+test('同帧完成两条在默认跳过模式仍按序播放，手动暂停不被新回复打断', async () => {
+  const t = await reader(store(), 'skip'), a = row('a'), b = row('b'), c = row('c')
+  t.scan([], { busy: true })
+  t.scan([a, b])
+  await t.deliver(a)
+  t.scan([a, b])
+  await t.deliver(b)
+  await t.control('pause')
+  t.scan([a, b, c])
+  await t.deliver(c)
+  assert.equal((await t.get()).queued, 1)
+  assert.ok(t.players[0].paused)
+  await t.control('resume')
+  await t.finish()
+  await t.finish()
+  assert.equal(t.players.length, 2)
+  await t.worker.deactivate()
+})
+
+test('只接受当前请求对应的稳定版本，流式续写和过期回调不污染新版', async () => {
+  const t = await reader()
+  const a = row('a', '首版。'), b = row('a', '首版和续写。'), c = row('a', '最终版。')
+  t.scan([], { busy: true })
+  t.scan([a], { busy: true })
+  t.scan([a], { count: 2 })
+  assert.equal(t.picks().length, 0)
+  t.scan([a])
+  const old = t.picks()[0]
+  t.scan([b])
+  await t.deliver(a, old)
+  assert.equal(t.players.length, 0)
+  const wrong = t.picks().at(-1).split(' ')[1]
+  t.emit('PICKED ' + wrong + ' ' + wire(a.text))
+  assert.equal(t.players.length, 0)
+  t.scan([b])
+  await t.deliver(b)
+  t.scan([c])
+  await t.deliver(c)
+  await t.finish()
+  assert.equal(t.storage.value[0].rows[0][2], 'pending')
+  assert.equal(t.players.at(-1).spoken, c.text)
+  await t.finish()
+  await t.worker.deactivate()
+  assert.equal(t.storage.value[0].rows[0][2], 'done')
+})
+
+test('切走后迟到的响应丢弃，切回重建按序恢复，重启保留未播条目', async () => {
+  const db = store(), t = await reader(db)
+  const a = row('a'), b = row('b'), newA = row('newA', a.text, 'a')
+  t.scan([], { busy: true })
+  t.scan([a, b])
+  const old = t.picks()[0]
+  await t.switchTo('项目二')
+  t.scan([a, b], { generation: 0 })
+  await t.deliver(a, old)
+  assert.equal(t.players.length, 0)
+  await t.switchTo('项目一')
+  t.scan([newA, b], { chat: 'rebuilt' })
+  await t.deliver(newA)
+  await t.finish()
+  await t.worker.deactivate()
+  const again = await reader(db)
+  again.scan([a, b])
+  await again.deliver(b)
+  await again.finish()
+  assert.equal(again.players.length, 1)
+  await again.worker.deactivate()
+})
+
+test('显式停止撤销尚未取回的自动请求，停止、选读、跳段、故障、空片都不记整条完成', async () => {
+  const t = await reader(), a = row('a', '首段。\n末段。'), b = row('b'), c = row('c', '\uFFFC')
+  t.scan([], { busy: true })
+  t.scan([a, b])
+  await t.deliver(a)
+  t.scan([a, b])
+  await t.worker.request('speech.stop')
+  await t.deliver(b)
+  t.scan([a, b], { chat: 'rebuilt' })
+  assert.equal(t.players.length, 1)
+  t.emit('SELECT a ' + wire('首段。') + ' @sample')
+  await flush()
+  await t.finish()
+  t.emit('MANUAL a ' + wire(a.text))
+  await flush()
+  await t.control('next')
+  await t.finish()
+  t.emit('MANUAL b ' + wire(b.text))
+  await flush()
+  await t.finish(11)
+  t.scan([a, b, c])
+  await t.deliver(c)
+  assert.equal(t.storage.value[0].rows.filter(x => x[2] === 'done').length, 0)
+  t.emit('MANUAL a ' + wire(a.text))
+  await flush()
+  await t.finish()
+  await t.finish()
+  await t.worker.deactivate()
+  assert.equal(t.storage.value[0].rows.filter(x => x[2] === 'done').length, 1)
+})
+
+test('读写失败不覆盖旧数据，慢写串行合并且重启过滤错误记录', async () => {
+  let warnings = 0, writes = 0, release
+  const storage = {
+    get() { throw Error('模拟不可用') },
+    set() { writes++ }
+  }
+  const warn = () => warnings++
+  const origin = versionOf('标识'), msg = { key: 'x', id: versionOf('消息'), version: versionOf('版本') }
+  const local = await openHistory(storage, warn)
+  local.observe('workspace', origin, [msg], true)
+  await local.flush()
+  assert.equal(writes, 0)
+  const db = store()
+  db.value = [null, { rows: [false] }]
+  db.set = async (_, value) => {
+    if (++writes === 1) {
+      await new Promise(resolve => { release = resolve })
+      throw Error('写入失败')
+    }
+    db.value = value
+  }
+  const book = await openHistory(db, warn)
+  book.observe('workspace', origin, [], true, true)
+  await flush()
+  const [receipt] = book.observe('workspace', origin, [msg], true).rows
+  book.finish(receipt, true)
+  assert.equal(writes, 1)
+  release()
+  await book.flush()
+  assert.equal(writes, 2)
+  assert.equal(warnings, 2)
+  assert.equal(db.value[0].rows[0][2], 'done')
+  const again = await openHistory(db, warn)
+  assert.ok(!again.pending(receipt))
+  assert.ok(!JSON.stringify(db.value).includes('消息'))
+})
+
+test('空视图后出现历史不倒灌，禁用期间不追读，手动快捷键完整播放记入同一版本', async () => {
+  const t = await reader(), a = row('a'), b = row('b')
+  t.scan([])
+  t.scan([a])
+  assert.equal(t.picks().length, 0)
+  await t.worker.request('speech.configure', { autoRead: false })
+  t.scan([a, b])
+  await t.worker.request('speech.configure', { autoRead: true })
+  t.scan([a, b])
+  assert.equal(t.picks().length, 0)
+  const pending = t.worker.request('speech.start', { source: 'latest' })
+  await flush()
+  const ticket = t.commands.filter(cmd => cmd.startsWith('LATEST ')).at(-1).split(' ')[1]
+  t.emit('LATEST ' + ticket + ' ' + wire(b.text) + ' b')
+  await pending
+  await flush()
+  await t.finish()
+  await t.worker.deactivate()
+  assert.equal(t.storage.value[0].rows.find(r => r[0] === b.id)[2], 'done')
+})
+
+test('拖动进度和查找后缀不是完整播放，重头读完才确认，故障重试保留断点', async () => {
+  const t = await reader(), a = row('a', '开头示例文字。末尾示例文字。')
+  t.scan([a])
+  const manual = async () => { t.emit('MANUAL a ' + wire(a.text)); await flush() }
+  await manual()
+  await t.worker.request('speech.control', { action: 'seek', value: 50 })
+  await t.finish()
+  assert.ok(t.storage.value[0].rows[0][2] !== 'done')
+  await manual()
+  await t.worker.request('speech.jump', { jobId: (await t.get()).jobId, segment: 1, offset: 6 })
+  await flush()
+  await t.finish()
+  assert.ok(t.storage.value[0].rows[0][2] !== 'done')
+  await manual()
+  t.players.at(-1).position(7, 20)
+  await t.finish(12)
+  assert.equal((await t.get()).playback.interruption, 'voice')
+  assert.ok(t.storage.value[0].rows[0][2] !== 'done')
+  await t.control('resume')
+  await flush()
+  assert.equal(t.players.at(-1).offset, 0.35)
+  await t.finish()
+  await t.worker.deactivate()
+  assert.equal(t.storage.value[0].rows[0][2], 'done')
+})
+
+test('同秒首行播放后卸载，保留的第二行仍可自动取回', async () => {
+  const t = await reader(), a = row('a'), b = row('b')
+  t.scan([], { busy: true })
+  t.scan([a, b])
+  await t.deliver(a)
+  await t.finish()
+  t.scan([b])
+  await t.deliver(b)
+  await t.finish()
+  await t.worker.deactivate()
+  assert.equal(t.storage.value[0].rows.filter(r => r[2] === 'done').length, 2)
+})
+
+test('共用首条提问及回复的分叉会话分别跟踪末行，重启后各自继续', async () => {
+  const db = store(), t = await reader(db)
+  const r = row('r'), a = row('a'), b = row('b'), c = row('c'), d = row('d')
+  const branch = { chat: 'branch' }
+  t.scan([r])
+  t.scan([r, a])
+  await t.deliver(a)
+  await t.finish()
+  t.scan([r], branch)
+  t.scan([r, b, c], branch)
+  await t.deliver(b)
+  t.scan([r, b, c], branch)
+  await t.deliver(c)
+  await t.finish()
+  await t.finish()
+  t.scan([r, a])
+  assert.equal(t.picks().length, 3)
+  await t.worker.deactivate()
+  const again = await reader(db)
+  again.scan([r, b, c], branch)
+  again.scan([r, a, d])
+  assert.equal(again.picks().length, 1)
+  await again.deliver(d)
+  await again.finish()
+  await again.worker.deactivate()
+  assert.equal(db.value.length, 2)
+})
+
+test('待播中间行更新后按原顺序朗读新版，核对期间前一条结束也不能越过', async () => {
+  for (const finishEarly of [false, true]) {
+    const t = await reader()
+    const a = row('a', '甲。'), b = row('b', '乙。'), c = row('c', '丙。'), newer = row('b', '乙的新版。')
+    t.scan([], { busy: true })
+    for (const item of [a, b, c]) {
+      t.scan([a, b, c])
+      await t.deliver(item)
+    }
+    assert.equal((await t.get()).queued, 2)
+    t.scan([a, newer, c], { count: 1 })
+    if (finishEarly) {
+      await t.finish()
+      assert.equal(t.players.length, 1)
+    }
+    t.scan([a, newer, c])
+    await t.deliver(newer)
+    const count = t.picks().length
+    t.scan([a, newer, c])
+    if (t.picks().length > count) await t.deliver(c)
+    if (!finishEarly) await t.finish()
+    await t.finish()
+    await t.finish()
+    assert.deepEqual(t.players.map(p => p.spoken), [a.text, newer.text, c.text])
+    await t.worker.deactivate()
+  }
+})
+
+test('手动重读已读行后仍按序读完被打断和待取回的两行', async () => {
+  const t = await reader(), a = row('a', '甲。'), b = row('b', '乙。'), c = row('c', '丙。')
+  t.scan([], { busy: true })
+  t.scan([a])
+  await t.deliver(a)
+  await t.finish()
+  t.scan([a, b])
+  await t.deliver(b)
+  t.scan([a, b, c])
+  const old = t.picks().at(-1)
+  t.emit('MANUAL a ' + wire(a.text))
+  await flush()
+  await t.deliver(c, old)
+  assert.equal((await t.get()).queued, 0)
+  await t.finish()
+  for (const item of [b, c]) {
+    t.scan([a, b, c])
+    await t.deliver(item)
+    await t.finish()
+  }
+  await t.worker.deactivate()
+  assert.deepEqual(t.players.map(p => p.spoken), [a.text, b.text, a.text, b.text, c.text])
+  assert.equal(t.storage.value[0].rows.filter(r => r[2] === 'done').length, 3)
+})
+
+test('自动播放切回项目先核对对话和版本，保留断点、手动浏览和未读顺序', async () => {
+  const t = await reader(), a = row('a', '甲。'), b = row('b', '乙。')
+  t.scan([], { busy: true })
+  t.scan([a, b])
+  await t.deliver(a)
+  t.scan([a, b])
+  await t.deliver(b)
+  const first = t.players[0]
+  first.position(6, 20)
+  const session = t.commands.filter(x => x.startsWith('SESSION ')).at(-1).split(' ')[1]
+  t.emit('DETACHED ' + session)
+  await t.switchTo('项目二')
+  await t.switchTo('项目一')
+  assert.ok(first.paused)
+  const rebuilt = [row('new-a', a.text, 'a'), row('new-b', b.text, 'b')]
+  t.scan(rebuilt, { chat: 'reopened' })
+  assert.ok(!first.paused)
+  assert.equal((await t.get()).playback.elapsed, 6)
+  assert.equal(t.players.length, 1)
+  assert.equal(t.picks().length, 2)
+  assert.ok(t.commands.includes('SESSION ' + session + ' 1'))
+  assert.ok(t.commands.some(cmd => cmd.startsWith('MARK new-a ')))
+  await t.control('reveal')
+  assert.ok(t.commands.some(cmd => cmd.startsWith('REVEAL ' + session + ' ')))
+  await t.finish()
+  assert.ok(t.commands.includes('PLAY new-b'))
+  await t.control('pause')
+  await t.switchTo('项目二')
+  await t.switchTo('项目一')
+  t.scan(rebuilt)
+  assert.ok(t.players[1].paused)
+  assert.equal((await t.get()).queued, 0)
+  await t.control('resume')
+  await t.finish()
+  await t.worker.deactivate()
+  assert.equal(t.storage.value[0].rows.filter(r => r[2] === 'done').length, 2)
+})
+
+test('同项目切换聊天中止原会话自动任务，回原会话只取未读，旧版本完成不能覆盖新版', async () => {
+  const t = await reader(), a = row('a'), b = row('b')
+  t.scan([], { busy: true })
+  t.scan([a, b])
+  await t.deliver(a)
+  t.scan([a, b])
+  await t.deliver(b)
+  await t.finish()
+  t.scan([a], { chat: 'other', origin: '对话二' })
+  assert.ok(t.players[1].closed)
+  assert.equal((await t.get()).playing, false)
+  assert.equal((await t.get()).queued, 0)
+  t.scan([a, b], { chat: 'other', origin: '对话二' })
+  await t.deliver(b)
+  await t.finish()
+  t.scan([a, b], { chat: 'rebuilt' })
+  await t.deliver(b)
+  await t.switchTo('项目二')
+  await t.switchTo('项目一')
+  const changed = row('b', '更新后。')
+  t.scan([a, changed])
+  assert.ok(t.players[3].closed)
+  await t.deliver(changed)
+  await t.finish()
+  await t.worker.deactivate()
+  assert.equal(t.storage.value.flatMap(p => p.rows).filter(r => r[2] === 'done').length, 3)
+})
+
+test('同前缀连续建立三个分支，首个会话读完后出现的新版重新核对', async () => {
+  const t = await reader(), r = row('r')
+  for (const chat of ['a', 'b', 'c']) {
+    const answer = row(chat)
+    t.scan([r], { chat })
+    t.scan([r, answer], { chat })
+    await t.deliver(answer)
+    await t.finish()
+  }
+  const updated = row('a', '首个会话的新内容。')
+  t.scan([r, updated])
+  await t.deliver(updated)
+  await t.finish()
+  await t.worker.deactivate()
+  assert.equal(t.storage.value.length, 3)
+  assert.equal(t.players.length, 4)
+})
+
+test('空的生成帧重启后不倒灌，记录只含有限条摘要和状态，换行与缩进参与版本核对', async () => {
+  const db = store(), t = await reader(db)
+  t.scan([], { busy: true })
+  await t.worker.deactivate()
+  const again = await reader(db)
+  again.scan([row('a'), row('b')])
+  assert.equal(again.picks().length, 0)
+  await again.worker.deactivate()
+  assert.equal(versionOf('甲\r\n\uFFFC乙'), versionOf('甲\n乙'))
+  assert.notEqual(versionOf('甲\n乙'), versionOf('甲 乙'))
+  assert.notEqual(versionOf('甲\n乙'), versionOf('甲\n  乙'))
+  const book = await openHistory(db, () => {})
+  const rows = Array.from({ length: 50 }, (_, i) => ({ id: versionOf(String(i)), version: versionOf('固定内容') }))
+  for (let i = 0; i < 18; i++) {
+    const origin = versionOf('会话' + i)
+    book.observe('工作区' + i, origin, rows.slice(0, 48), true)
+    book.observe('工作区' + i, origin, rows.slice(2), true)
+  }
+  await book.flush()
+  assert.equal(db.value.length, 16)
+  for (const page of db.value) {
+    assert.equal(page.rows.length, 48)
+    assert.equal(page.rows.filter(r => r[2] === 'pending').length, 2)
+    for (const [id, version, state] of page.rows) {
+      assert.ok(/^[a-f0-9]{24}$/.test(id) && /^[a-f0-9]{24}$/.test(version))
+      assert.ok(['base', 'pending'].includes(state))
+    }
+  }
+})
+
+test('空白或缺少标识的聊天不继续原自动任务，只有工作区显示名时不共用持久记录', async () => {
+  const t = await reader(), a = row('a')
+  t.scan([], { busy: true })
+  t.scan([a])
+  await t.deliver(a)
+  t.emit('SCAN blank idle - n=0 locale=zh')
+  assert.equal((await t.get()).playing, false)
+  t.scan([a])
+  await t.deliver(a)
+  await t.finish()
+  await t.worker.emit('workspace.changed', { context: { branch: '', displayName: '同名项目', terminals: [] } })
+  t.scan([a, row('b')])
+  t.scan([a, row('b'), row('c')])
+  assert.equal(t.picks().length, 2)
+  await t.worker.deactivate()
+  assert.equal(t.storage.value.length, 1)
+  assert.equal(t.storage.value[0].rows.length, 1)
 })

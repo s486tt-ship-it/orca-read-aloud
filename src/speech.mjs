@@ -235,6 +235,7 @@ export function speakReply(text, config, status, done, progress, create = create
   let online = prefersEdge(settings)
   let player, seekTimer, closed = false, paused = false, parked = false, index = 0, offset = 0
   let failures = 0, interruption, played = false
+  let complete = true
   let durations = parts.map(part => estimate(part.text, settings.rate))
   let duration = durations.reduce((sum, value) => sum + value, 0)
   let before = 0
@@ -283,7 +284,7 @@ export function speakReply(text, config, status, done, progress, create = create
   function finish(code) {
     if (closed) return
     stop()
-    done(code)
+    done(code, code === 0 && played && complete)
   }
   function start(target, fraction = 0, dragging = false) {
     if (closed) return
@@ -384,6 +385,7 @@ export function speakReply(text, config, status, done, progress, create = create
       // 有正文的空采样依照播放器故障处理，保留断点与队列。
       if (code === EMPTY_LOCAL_AUDIO && !online) {
         if (words.test(spoken(index))) return recover()
+        complete = false
         duration -= durations[index] - prefixSeconds()
         durations[index] = prefixSeconds()
       } else if (code !== 0) {
@@ -431,10 +433,14 @@ export function speakReply(text, config, status, done, progress, create = create
     // Synthesize the exact suffix. Timing before it remains an estimate, and
     // original paragraph numbers and UTF-16 coordinates do not change.
     if (!readable(parts[target].text.slice(at), mode === 'code' || mode === 'full')) return
+    if (target === 0 && at === 0) complete = true
+    else if (target > index || (target === index && at > 0)) complete = false
     excerpt = suffix(target, at)
     startPreferred(target)
   }
   function jump(target, fraction, dragging = false) {
+    if (target === 0 && fraction === 0) complete = true
+    else if (target > index || (target === index && fraction * durations[index] > elapsed() - before)) complete = false
     if (excerpt) {
       const seconds = fraction * durations[target]
       if (target !== index || seconds < excerpt.prefix) {
@@ -471,7 +477,10 @@ export function speakReply(text, config, status, done, progress, create = create
       player?.pause(paused)
       report()
     } else if (action === 'previous') jump(Math.max(0, index - 1), 0)
-    else if (action === 'next' && index + 1 < parts.length) startPreferred(index + 1)
+    else if (action === 'next' && index + 1 < parts.length) {
+      complete = false
+      startPreferred(index + 1)
+    }
     else if (action === 'restart') jump(0, 0)
     else if (action === 'seek' && Number.isFinite(value)) seek(duration * value / 100, true)
     else if (action === 'skip' && Number.isFinite(value)) seek(elapsed() + value)

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { nativeTools } from '../native/tools.mjs'
+import { inbox } from './history.mjs'
 
 // Lazy images can change both the number of UIA object characters and the
 // surrounding line breaks. Keep the original offsets and also identify the
@@ -96,7 +97,7 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
   }
   let origin
   let trackingFill = false
-  let turn, requestedAuto, manualKey, latestKey
+  let turn, requestedAuto, manualKey, latestKey, latestRecord, records
   function settleLatest(text = null) {
     if (!pendingLatest) return
     clearTimeout(pendingLatest.timer)
@@ -117,6 +118,7 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
     }
   }
   function launch() {
+    records?.reset()
     turn = newTurn()
     requestedAuto = manualKey = undefined
     child = start(binary, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], env: env() })
@@ -134,6 +136,10 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
     lines.on('line', line => {
       if (closed || child !== launched) return
       const [event, id, status, key, epoch] = line.split(' ')
+      if (event === 'PICKED') {
+        if (enabled) records?.receive(id, status)
+        return
+      }
       if (event === 'SELECT' && epoch !== undefined && epoch !== String(workspaceEpoch)) return
       if (event === 'DETACHED') {
         if (session?.id !== id || !session) return
@@ -143,17 +149,26 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
         if (!session || session.id !== id || !receipt || receipt !== status) return
         finishLocation(event === 'LOCATED' ? 'located' : 'missing')
       } else if (event === 'SCAN') {
+        const catalog = / book=([^ ]+)/.exec(line)?.[1]
+        if (catalog && !catalog.startsWith(workspaceEpoch + ':')) return
         failures = 0
         if (id === '-' || (lastChat && lastChat !== id)) {
           requestedAuto = manualKey = undefined
           settleLatest()
-          if (id !== '-') onProjectChange(lastChat, id)
+          if (id !== '-') onProjectChange(lastChat, id, !!catalog)
         }
         if (id !== '-') lastChat = id
         if (status === 'busy' || key !== requestedAuto) requestedAuto = undefined
         if (status === 'busy') manualKey = undefined
-        const locale = / locale=([a-zA-Z-]+)$/.exec(line)?.[1]
+        const locale = / locale=([a-zA-Z-]+)(?: |$)/.exec(line)?.[1]
         onChange(id === '-' ? '等待打开聊天窗口' : '已连接当前聊天', locale)
+        if (records && catalog && records.ready()) {
+          requestedAuto = undefined
+          turn('-', 'idle', '-', enabled)
+          records.scan(id, status, catalog, enabled, workspaceEpoch)
+          return
+        }
+        records?.reset()
         const read = turn(id, status, key, enabled)
         if (read && read !== manualKey) {
           requestedAuto = read
@@ -165,7 +180,9 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
         if (!status || status === '-') return settleLatest()
         latestKey = key
         if (key) manualKey = key
-        settleLatest(Buffer.from(status, 'base64').toString('utf8'))
+        const text = Buffer.from(status, 'base64').toString('utf8')
+        latestRecord = records?.identify(key, text)
+        settleLatest(text)
       } else if (event === 'ERROR') onChange('聊天窗口暂时不可用')
       else if (event === 'EMPTY') onFail?.('这条回复没有可朗读的文字')
       else if (event === 'MISS') onFail?.('没能定位这条回复，请在回复可见时重试')
@@ -179,6 +196,7 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
         const replyId = id === '-' ? '' : id
         // The selected text starts at its own origin, not at the start of the reply.
         if (event === 'SELECT') onReply(replyId, text, false, key || '')
+        else if (!auto && records) onReply(replyId, text, false, undefined, records.identify(replyId, text))
         else onReply(replyId, text, auto)
       }
     })
@@ -193,6 +211,10 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
   launch()
   return {
     playing(id) { playing = id || ''; send('PLAY ' + playing) },
+    bindHistory(book, workspace, layout) {
+      records = { ...inbox(book, workspace, layout, send, onReply), ready: () => !!workspace() }
+    },
+    latestRecord: () => latestRecord,
     release(job) {
       const ended = sessions.get(job)
       if (ended?.selection) send('RELEASE ' + ended.id)
@@ -247,11 +269,13 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
       send('SELECT ' + Number(value))
     },
     cancelLatest: () => settleLatest(),
-    cancelAuto() {
+    cancelAuto(hold = false) {
+      records?.cancel(hold)
       requestedAuto = undefined
       turn('-', 'idle', '-', enabled)
     },
     resetWorkspace() {
+      records?.reset()
       // Only a host workspace event parks a job. A SCAN change alone may
       // be a different conversation containing a copy of the same answer.
       send('WORKSPACE ' + ++workspaceEpoch)
@@ -262,6 +286,8 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
     },
     setAuto(value) {
       if (enabled === value) return
+      records?.cancel(!value)
+      records?.reset()
       enabled = value
       turn = newTurn()
       requestedAuto = undefined
@@ -272,6 +298,7 @@ export function watch(onReply, onChange, onStop, enabled, onFail, start = spawn,
       if (closed || !child.stdin.writable) return Promise.resolve(null)
       if (pendingLatest) return pendingLatest.promise
       latestKey = undefined
+      latestRecord = undefined
       const id = String(++sequence)
       let complete
       const promise = new Promise(/** @param {(text: string | null) => void} resolve */ resolve => { complete = resolve })
