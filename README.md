@@ -1,14 +1,26 @@
 # Orca 朗读插件 · Read Aloud for Windows
 
-一边看代码，一边听 Orca 读出 AI 的解释。回复生成完就能自动朗读，遇到大段代码会默认跳过。只想听其中几句？按住 **Ctrl** 在聊天里拖选，松开鼠标就能听。朗读时当前句子会在聊天区域框出，方便跟上位置。切换项目时朗读会暂停，回来后从刚才的位置接着读。
+一边看代码，一边听 Orca 讲解。AI 写完回复，插件就会自动朗读，默认跳过代码块，在聊天里框出正在读的句子。只想听几句？按住 **Ctrl** 拖选文字，松开鼠标就能听。切换项目时朗读会暂停，回来后可以接着听。
 
-**Read Aloud** is a text-to-speech (TTS) plugin for Orca on Windows. Listen to AI replies with Edge TTS or offline Windows voices, skip code blocks, and resume where you left off in each workspace.
+可选 **Edge 在线语音**或 **Windows 离线语音**。按 **Ctrl + Alt + R** 朗读上一条回复或停止，按 **Ctrl + Alt + P** 暂停或继续。
 
-[插件中心安装](#从-orca-插件中心安装) · [手动安装](#手动安装) · [English quick start](#english-quick-start) · [Orca 社区目录](https://onorca.dev/plugins/s486tt-ship-it/orca-read-aloud/) · [最新版本](https://github.com/s486tt-ship-it/orca-read-aloud/releases/latest) · [反馈问题](https://github.com/s486tt-ship-it/orca-read-aloud/issues)
+**Read Aloud** reads AI replies in Orca for Windows. Follow the current sentence in the chat, hold **Ctrl** and drag to hear a selection, or resume playback when you return to a workspace. Choose Edge TTS or offline Windows voices.
+
+[插件中心安装](#从-orca-插件中心安装) · [手动安装](#手动安装) · [主分支更新](#主分支更新) · [English quick start](#english-quick-start) · [Orca 社区目录](https://onorca.dev/plugins/s486tt-ship-it/orca-read-aloud/) · [最新正式版](https://github.com/s486tt-ship-it/orca-read-aloud/releases/latest) · [反馈问题](https://github.com/s486tt-ship-it/orca-read-aloud/issues)
 
 <p align="center">
   <img src="docs/assets/cover.webp" width="560" alt="Orca Read Aloud 朗读插件，按 Ctrl+Alt+R 朗读上一条回复或停止播放">
 </p>
+
+## 主分支更新
+
+以下改动已加入 `master`，发布于 12 月 28 日的 [v3.11.0](https://github.com/s486tt-ship-it/orca-read-aloud/releases/tag/v3.11.0) 仍是当前正式版。
+
+**每个会话分别记住哪些回复已经听完。** 例如，排队的三条回复中，第一条已读完，第二条读到一半时退出 Orca。重新打开同一聊天后，插件会跳过第一条，从头朗读能匹配到的第二条，再读第三条。想回听某一条，点它旁边的小喇叭即可。
+
+**长回复中的选框更稳定。** 连续朗读同一句时，插件会复用已核对的起点，减少反复从头查找造成的闪烁。手动滚动可以边听边看别处，点「回到朗读位置」即可恢复跟随。
+
+**试用主分支**　下载 [master 源码 ZIP](https://github.com/s486tt-ship-it/orca-read-aloud/archive/refs/heads/master.zip)，解压后按下方「从 ZIP 压缩包安装」的步骤选择包含 `orca-plugin.json` 的文件夹。主分支清单也显示 3.11.0，可按下载来源区分。详细改动见[变更记录](docs/CHANGELOG.md)。
 
 ## 3.11.0 有什么新变化
 
@@ -92,10 +104,13 @@ orca plugin install s486tt-ship-it/orca-read-aloud
 | 编程 | 保留代码、运算符、换行、缩写和网址 |
 | 完整 | 按原文分段，包括 Markdown 标记 |
 
-### 切换项目、跳段和排队
+### 逐条朗读记录（主分支）
 
-- **逐条朗读记录（本地开发版）**　第一次打开已有聊天时不自动补读历史。之后只在当前会话按顺序核对新回复，文字相同的两条也分别处理。切回或重启时，能匹配的未读回复会重新从头读，完整听完的版本会自动跳过。点该条的小喇叭仍可从头重播。
+- **第一次打开已有聊天**　插件会略过已有消息。此后，即使两条新回复文字相同，也会分别记录。只有完整播放过的版本才算已读。
+- **希望一条接一条听**　在「高级设置 → 播放时收到新回复」选择「排队朗读」。默认的「跳过」会略过播放期间另批到达的回复，之后可点小喇叭手动朗读。
 - **停止与重读**　暂停、失败、Ctrl 选读和向前跳过部分文字都不会记成整条已读。主动停止会取消这批自动朗读，重建列表不会立刻抢回。排队模式下手动重读另一条，之后仍可依次补读被打断和待播的回复。
+
+### 切换项目、跳段和排队
 
 - **关键词与段号**　查找在每个朗读段内独立匹配，不跨段。按实际朗读的文字搜索，例如查找「两颗星」。跳到段内命中时，前半段用时按长度估算。
 - **原文位置**　不同项目的 Ctrl 选读各自保留选区。点「回到朗读位置」会先显示「定位中…」。成功后恢复跟随，无法确认原文时显示「找不到原文」。暂停时定位不会自动播放。
@@ -161,13 +176,15 @@ Orca 的插件设置中也能调整这几项。边框支持蓝、绿、黄、橙
 
 插件以可信 Worker 运行，Node.js 和本地辅助程序使用当前 Windows 账户的权限。工作区事件用于区分各项目的播放位置，插件专属存储和设置用于保存偏好。可在「设置 → 插件」中停用。
 
-本地开发版在插件专属存储中保留最近 16 个会话、每个最多 48 条回复的标识摘要、版本摘要及状态。记录里没有对话正文、音频、原始时间或项目路径。插件根据工作区、提问与回复的工具栏时间和同秒顺序匹配。同秒同文且重建后只剩部分行、聊天分支尚无可区分的末行、时间格式变化或列表缺失时可能漏读或重复。此时可以手动点小喇叭。
+主分支的逐条朗读记录保存在插件专属存储中，最多保留最近 16 个会话，每个会话最多 48 条回复。每条仅保存标识摘要、版本摘要和朗读状态。插件根据工作区、提问与回复的工具栏时间和同秒顺序匹配。同秒同文且重建后只剩部分行、聊天分支尚无可区分的末行、时间格式变化或列表缺失时可能漏读或重复。此时可以手动点小喇叭。
 
 聊天回复和选区通过 Windows UI Automation 读取。「一键粘贴」在点击时调用 PowerShell 的 `Get-Clipboard`。Edge 在线模式会向微软发送朗读内容，包括选区和自定义文字。关键词查找只在内存中进行。
 
 新生成的分段音频位于 `%LOCALAPPDATA%\OrcaReadAloud\audio-v1`。音频不再使用后会在后台清理，暂停中仍需要的音频会保留。插件在启动时及持续运行每 24 小时检查一次，回收异常退出后遗留超过 24 小时的自有音频，以及超过 30 天未用的旧助手构建。当前构建和最近两份回退构建会保留。旧格式缓存不自动清理。
 
 ## English quick start
+
+**On the master branch** the plugin tracks completed replies per conversation and reduces outline flicker in long replies. After a restart, a matched pending reply starts from the beginning. Switching workspaces during the same session keeps your playback position. To try these changes, extract the [master ZIP](https://github.com/s486tt-ship-it/orca-read-aloud/archive/refs/heads/master.zip) and install from the folder containing `orca-plugin.json`. The latest tagged release is [v3.11.0](https://github.com/s486tt-ship-it/orca-read-aloud/releases/tag/v3.11.0).
 
 Read Aloud is an Orca plugin for 64-bit Windows. It reads completed AI responses, selected chat text and pasted articles. The default mode skips fenced code blocks. Choose **Code** to keep code and URLs.
 
