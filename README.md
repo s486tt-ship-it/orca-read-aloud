@@ -6,29 +6,29 @@
 
 **Read Aloud** reads AI replies in Orca for Windows. Follow the current sentence in the chat, hold **Ctrl** and drag to hear a selection, or resume playback when you return to a workspace. Choose Edge TTS or offline Windows voices.
 
-[插件中心安装](#从-orca-插件中心安装) · [手动安装](#手动安装) · [主分支更新](#主分支更新) · [English quick start](#english-quick-start) · [Orca 社区目录](https://onorca.dev/plugins/s486tt-ship-it/orca-read-aloud/) · [最新正式版](https://github.com/s486tt-ship-it/orca-read-aloud/releases/latest) · [反馈问题](https://github.com/s486tt-ship-it/orca-read-aloud/issues)
+[插件中心安装](#从-orca-插件中心安装) · [手动安装](#手动安装) · [本次更新](#本次更新) · [English quick start](#english-quick-start) · [Orca 社区目录](https://onorca.dev/plugins/s486tt-ship-it/orca-read-aloud/) · [最新正式版](https://github.com/s486tt-ship-it/orca-read-aloud/releases/latest) · [反馈问题](https://github.com/s486tt-ship-it/orca-read-aloud/issues)
 
 <p align="center">
   <img src="docs/assets/cover.webp" width="560" alt="Orca Read Aloud 朗读插件，按 Ctrl+Alt+R 朗读上一条回复或停止播放">
 </p>
 
-## 主分支更新
+## 本次更新
 
-以下改动已加入 `master`，发布于 12 月 28 日的 [v3.11.0](https://github.com/s486tt-ship-it/orca-read-aloud/releases/tag/v3.11.0) 仍是当前正式版。
+[3.12.0](https://github.com/s486tt-ship-it/orca-read-aloud/releases/tag/v3.12.0) 支持按会话记录已读、按顺序补读待播回复，并改善了长回复中当前句选框的稳定性。
 
 **每个会话分别记住哪些回复已经听完。** 例如，排队的三条回复中，第一条已读完，第二条读到一半时退出 Orca。重新打开同一聊天后，插件会跳过第一条，从头朗读能匹配到的第二条，再读第三条。想回听某一条，点它旁边的小喇叭即可。
 
 **长回复中的选框更稳定。** 连续朗读同一句时，插件会复用已核对的起点，减少反复从头查找造成的闪烁。手动滚动可以边听边看别处，点「回到朗读位置」即可恢复跟随。
 
-**试用主分支**　下载 [master 源码 ZIP](https://github.com/s486tt-ship-it/orca-read-aloud/archive/refs/heads/master.zip)，解压后按下方「从 ZIP 压缩包安装」的步骤选择包含 `orca-plugin.json` 的文件夹。主分支清单也显示 3.11.0，可按下载来源区分。详细改动见[变更记录](docs/CHANGELOG.md)。
+**想连续听新回复？** 打开「高级设置 → 播放时收到新回复」，选择「排队朗读」。默认仍会跳过播放期间另批到达的回复。手动停止会取消本批自动朗读。
 
-## 3.11.0 有什么新变化
+**更新提示**　升级前请先听完需要保留进度的内容。此版本不增加权限，保留原有设置和快捷键。首次启动时会在 Windows 本机编译两个助手。详细改动见[变更记录](docs/CHANGELOG.md)。
+
+### 树形图、星级与长文跳读
 
 **遇到树形图也能接着听。** 智能模式跳过独立的框线、转角和箭头，按行读出左右两列，继续读图后的文字。中文语音把 ⭐ 读作「一颗星」，⭐⭐ 读作「两颗星」。连续的实星合并计数，混排的 ☆ 不算实星。聊天原文和输入框保持原样。
 
 **长文可以直接跳到想听的位置。** 按 **Ctrl + Alt + P** 暂停，点播放器的 **…**，输入关键词后按回车。用「上一处」「下一处」选好位置，点「跳到这里」。也可以直接输入段号后按回车。暂停时跳转仍保持暂停，再按一次快捷键继续。
-
-**从 3.10.4 更新**　先听完需要保留进度的内容。新增命令和快捷键可能让 Orca 提示重新确认，权限和设置键不变。首次运行会在 Windows 本机重新编译两个助手。
 
 ## 安装
 
@@ -49,13 +49,13 @@
 **从 GitHub 安装**
 
 1. 打开 **设置 → 插件 → 添加插件 → 从 Git URL…**。
-2. 在「仓库 URL」中粘贴 `https://github.com/s486tt-ship-it/orca-read-aloud`。Orca 会选取最新版本标签。要指定 3.11.0，可使用下方 PowerShell 命令。
+2. 在「仓库 URL」中粘贴 `https://github.com/s486tt-ship-it/orca-read-aloud`。Orca 会选取最新版本标签。要指定 3.12.0，可使用下方 PowerShell 命令。
 3. 核对版本和发布者，点「继续」，按提示确认权限并启用插件。
 
 **从 ZIP 压缩包安装**
 
-1. 下载 [3.11.0 源码 ZIP](https://github.com/s486tt-ship-it/orca-read-aloud/archive/refs/tags/v3.11.0.zip) 并解压。
-2. 打开 **设置 → 插件 → 添加插件 → 从文件夹…**，选择直接包含 `orca-plugin.json` 的文件夹，通常是 `orca-read-aloud-3.11.0`。
+1. 下载 [3.12.0 源码 ZIP](https://github.com/s486tt-ship-it/orca-read-aloud/archive/refs/tags/v3.12.0.zip) 并解压。
+2. 打开 **设置 → 插件 → 添加插件 → 从文件夹…**，选择直接包含 `orca-plugin.json` 的文件夹，通常是 `orca-read-aloud-3.12.0`。
 3. 确认文件夹路径和权限，按提示安装并启用。以后升级时，下载新版本并用新解压的文件夹重复以上步骤。
 
 **使用 PowerShell 安装**
@@ -66,7 +66,7 @@
 orca plugin install s486tt-ship-it/orca-read-aloud
 ~~~
 
-如需固定到 3.11.0，改用 `orca plugin install s486tt-ship-it/orca-read-aloud --ref v3.11.0`。
+如需固定到 3.12.0，改用 `orca plugin install s486tt-ship-it/orca-read-aloud --ref v3.12.0`。
 
 如果 Orca 返回 `approval_required`，核对发布者 `s486tt-ship-it` 和权限，同意后执行它给出的带 `--approve` 的完整命令。通过 GitHub 安装后，可运行 `orca plugin update s486tt-ship-it.read-aloud` 更新。
 
@@ -85,7 +85,7 @@ orca plugin install s486tt-ship-it/orca-read-aloud
 
 | 想听的内容 | 操作 |
 | --- | --- |
-| 每条新回复 | 打开「朗读回复」。插件等待生成完成，打开历史聊天时会略过已有消息 |
+| 自动朗读新回复 | 打开「朗读回复」。插件等回复生成完成再读，同一批识别出的多条回复按顺序播放。首次打开已有聊天时略过历史消息 |
 | 上一条回复 | 按 **Ctrl + Alt + R**，或点状态栏「朗读」。再次按下会停止播放或取消获取 |
 | 暂停或继续 | 按 **Ctrl + Alt + P**，或在命令面板中选择「暂停 / 继续朗读」。空闲时不会启动朗读 |
 | 某一条旧回复 | 保持 Orca 在前台，滚动到这条回复，点击时间旁的小喇叭。再点一次停止 |
@@ -104,7 +104,7 @@ orca plugin install s486tt-ship-it/orca-read-aloud
 | 编程 | 保留代码、运算符、换行、缩写和网址 |
 | 完整 | 按原文分段，包括 Markdown 标记 |
 
-### 逐条朗读记录（主分支）
+### 逐条朗读记录
 
 - **第一次打开已有聊天**　插件会略过已有消息。此后，即使两条新回复文字相同，也会分别记录。只有完整播放过的版本才算已读。
 - **希望一条接一条听**　在「高级设置 → 播放时收到新回复」选择「排队朗读」。默认的「跳过」会略过播放期间另批到达的回复，之后可点小喇叭手动朗读。
@@ -176,7 +176,7 @@ Orca 的插件设置中也能调整这几项。边框支持蓝、绿、黄、橙
 
 插件以可信 Worker 运行，Node.js 和本地辅助程序使用当前 Windows 账户的权限。工作区事件用于区分各项目的播放位置，插件专属存储和设置用于保存偏好。可在「设置 → 插件」中停用。
 
-主分支的逐条朗读记录保存在插件专属存储中，最多保留最近 16 个会话，每个会话最多 48 条回复。每条仅保存标识摘要、版本摘要和朗读状态。插件根据工作区、提问与回复的工具栏时间和同秒顺序匹配。同秒同文且重建后只剩部分行、聊天分支尚无可区分的末行、时间格式变化或列表缺失时可能漏读或重复。此时可以手动点小喇叭。
+逐条朗读记录保存在插件专属存储中，最多保留最近 16 个会话，每个会话最多 48 条回复。每条仅保存标识摘要、版本摘要和朗读状态。插件根据工作区、提问与回复的工具栏时间和同秒顺序匹配。同秒同文且重建后只剩部分行、聊天分支尚无可区分的末行、时间格式变化或列表缺失时可能漏读或重复。此时可以手动点小喇叭。
 
 聊天回复和选区通过 Windows UI Automation 读取。「一键粘贴」在点击时调用 PowerShell 的 `Get-Clipboard`。Edge 在线模式会向微软发送朗读内容，包括选区和自定义文字。关键词查找只在内存中进行。
 
@@ -184,14 +184,16 @@ Orca 的插件设置中也能调整这几项。边框支持蓝、绿、黄、橙
 
 ## English quick start
 
-**On the master branch** the plugin tracks completed replies per conversation and reduces outline flicker in long replies. After a restart, a matched pending reply starts from the beginning. Switching workspaces during the same session keeps your playback position. To try these changes, extract the [master ZIP](https://github.com/s486tt-ship-it/orca-read-aloud/archive/refs/heads/master.zip) and install from the folder containing `orca-plugin.json`. The latest tagged release is [v3.11.0](https://github.com/s486tt-ship-it/orca-read-aloud/releases/tag/v3.11.0).
+**New in [3.12.0](https://github.com/s486tt-ship-it/orca-read-aloud/releases/tag/v3.12.0):** Read Aloud remembers completed replies per conversation and reduces highlight flicker in long replies. After a restart, it reads matching pending replies in order, starting each one from the beginning. Switching workspaces without restarting keeps your playback position. To hear replies that arrive while another batch is playing, turn on queuing in **Advanced**. The default is to skip them.
+
+The local reading history stores only identifiers and version hashes with playback status, not reply text. It covers up to 16 conversations and 48 replies per conversation. If the chat view lacks enough context to identify a reply, you can replay it with the speaker button.
 
 Read Aloud is an Orca plugin for 64-bit Windows. It reads completed AI responses, selected chat text and pasted articles. The default mode skips fenced code blocks. Choose **Code** to keep code and URLs.
 
 Use Orca 1.4.248 or later with Git and .NET Framework 4.x. On first launch, the plugin builds two helpers locally from C# source.
 
 - **Plugin center** — Open **Settings → Plugins → All**, search for `s486tt-ship-it.read-aloud` and select **朗读** by `s486tt-ship-it`. Click **Install**, review the permissions and select **Install and enable**.
-- **Manual install** — Run `orca plugin install s486tt-ship-it/orca-read-aloud` in PowerShell and follow Orca’s approval prompt. Append `--ref v3.11.0` to pin that version or extract the [3.11.0 source ZIP](https://github.com/s486tt-ship-it/orca-read-aloud/archive/refs/tags/v3.11.0.zip). In **Settings → Plugins → Add plugin → From folder…**, select the folder containing `orca-plugin.json` and approve the installation.
+- **Manual install** — Run `orca plugin install s486tt-ship-it/orca-read-aloud` in PowerShell and follow Orca’s approval prompt. Append `--ref v3.12.0` to pin that version or extract the [3.12.0 source ZIP](https://github.com/s486tt-ship-it/orca-read-aloud/archive/refs/tags/v3.12.0.zip). In **Settings → Plugins → Add plugin → From folder…**, select the folder containing `orca-plugin.json` and approve the installation.
 
 After installation, check your voice settings and try playback.
 
